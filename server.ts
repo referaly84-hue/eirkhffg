@@ -24,6 +24,17 @@ import {
   resolvePresetForeignNational,
   buildPresetForeignPlayers
 } from "./src/foreign_national_squads.ts";
+import {
+  StadiumCatalogEntry,
+  StadiumRecord,
+  STADIUM_PITCH_TYPES,
+  STADIUM_ROOF_TYPES,
+  STADIUM_CATEGORIES,
+  getCatalogArenaForTeam,
+  getAllCatalogArenas,
+  getForeignPresetArena,
+  makeDefaultStadiumFromTeam
+} from "./src/stadiums_catalog.ts";
 const DEFAULT_GEMINI_PRIMARY_MODEL = "gemini-4-hydrogen";
 const DEFAULT_MISTRAL_PRIMARY_MODEL = "ministral-14b-latest";
 const DEFAULT_MISTRAL_FALLBACK_MODEL = "ministral-8b-latest";
@@ -8822,7 +8833,8 @@ function seed() {
     playerMorale: {},
     playerTalks: {},
     clubActivity: {},
-    telegramAdminMessages: []
+    telegramAdminMessages: [],
+    stadiums: []
   };
   for (const [name, city, lat, lon, stadium] of RPL) {
     d.teams.push({ id: uid(), name, comp: "rpl", city, lat, lon, stadium, code: mkCode(), logo: getTeamLogo(name, null, "rpl") });
@@ -10283,6 +10295,241 @@ function assignFixtureWeather(f) {
   }
   return f;
 }
+function normStadStr(s: any) {
+  return String(s || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[«»"']/g, "")
+    .replace(/ё/g, "е")
+    .replace(/\s+/g, " ");
+}
+function stripVenueDecorations(s: any) {
+  return String(s || "")
+    .replace(/\((?:нейтральное поле|г\.)[^)]*\)/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function normalizeStadiumRecord(raw: any): StadiumRecord {
+  const pitchRaw = String(raw?.pitchType || "Гибридный");
+  const pitchType = (STADIUM_PITCH_TYPES as readonly string[]).includes(pitchRaw)
+    ? (pitchRaw as StadiumRecord["pitchType"])
+    : "Гибридный";
+  const roofRaw = String(raw?.roof || "Козырёк над трибунами");
+  const roof = (STADIUM_ROOF_TYPES as readonly string[]).includes(roofRaw)
+    ? (roofRaw as StadiumRecord["roof"])
+    : "Козырёк над трибунами";
+  const teamIds = Array.isArray(raw?.teamIds)
+    ? [...new Set(raw.teamIds.map((x: any) => String(x || "").trim()).filter(Boolean))]
+    : (raw?.teamId ? [String(raw.teamId).trim()] : []);
+  const primaryTeamId = teamIds[0] || (raw?.teamId ? String(raw.teamId).trim() : null);
+  return {
+    id: String(raw?.id || `st_${uid()}`),
+    name: String(raw?.name || "Стадион").trim(),
+    city: String(raw?.city || "Москва").trim(),
+    country: String(raw?.country || "Россия").trim(),
+    capacity: Math.max(0, Math.round(Number(raw?.capacity || 0))),
+    opened: raw?.opened != null && raw.opened !== "" && Number.isFinite(Number(raw.opened)) ? Number(raw.opened) : null,
+    renovated: raw?.renovated != null && raw.renovated !== "" && Number.isFinite(Number(raw.renovated)) ? Number(raw.renovated) : null,
+    pitchType,
+    heating: raw?.heating !== false,
+    roof,
+    lightsLux: raw?.lightsLux != null && raw.lightsLux !== "" && Number.isFinite(Number(raw.lightsLux)) ? Number(raw.lightsLux) : null,
+    category: String(raw?.category || "Категория 2").trim(),
+    address: String(raw?.address || "").trim(),
+    lat: raw?.lat != null && raw.lat !== "" && Number.isFinite(Number(raw.lat)) ? Number(raw.lat) : null,
+    lon: raw?.lon != null && raw.lon !== "" && Number.isFinite(Number(raw.lon)) ? Number(raw.lon) : null,
+    recordAttendance: raw?.recordAttendance != null && raw.recordAttendance !== "" && Number.isFinite(Number(raw.recordAttendance)) ? Number(raw.recordAttendance) : null,
+    description: String(raw?.description || "").trim(),
+    teamIds,
+    teamId: primaryTeamId,
+    updatedAt: String(raw?.updatedAt || new Date().toISOString())
+  };
+}
+function createStadiumFromCatalog(cat: StadiumCatalogEntry, teamIds: string[] = []): StadiumRecord {
+  return normalizeStadiumRecord({
+    id: `st_${uid()}`,
+    name: cat.name,
+    city: cat.city,
+    country: cat.country || "Россия",
+    capacity: cat.capacity,
+    opened: cat.opened,
+    renovated: cat.renovated ?? null,
+    pitchType: cat.pitchType,
+    heating: cat.heating,
+    roof: cat.roof,
+    lightsLux: cat.lightsLux ?? null,
+    category: cat.category,
+    address: cat.address,
+    lat: cat.lat,
+    lon: cat.lon,
+    recordAttendance: cat.recordAttendance ?? null,
+    description: cat.description,
+    teamIds,
+    teamId: teamIds[0] || null,
+    updatedAt: new Date().toISOString()
+  });
+}
+function findStadiumById(id: any): StadiumRecord | null {
+  const sid = String(id || "").trim();
+  if (!sid || !Array.isArray(db?.stadiums)) return null;
+  return db.stadiums.find((s: any) => s && s.id === sid) || null;
+}
+function findStadiumByNameCity(name: any, city?: any): StadiumRecord | null {
+  if (!Array.isArray(db?.stadiums)) return null;
+  const nName = normStadStr(stripVenueDecorations(name));
+  if (!nName) return null;
+  const nCity = normStadStr(city);
+  if (nCity) {
+    const exact = db.stadiums.find((s: any) => normStadStr(s.name) === nName && normStadStr(s.city) === nCity);
+    if (exact) return exact;
+  }
+  return db.stadiums.find((s: any) => normStadStr(s.name) === nName) || null;
+}
+function findStadiumForTeam(t: any): StadiumRecord | null {
+  if (!t || !Array.isArray(db?.stadiums)) return null;
+  if (t.stadiumId) {
+    const byId = findStadiumById(t.stadiumId);
+    if (byId) return byId;
+  }
+  const byTeamArr = db.stadiums.find((s: any) => (Array.isArray(s.teamIds) && s.teamIds.includes(t.id)) || s.teamId === t.id);
+  if (byTeamArr) return byTeamArr;
+  if (t.stadium) {
+    const byName = findStadiumByNameCity(t.stadium, t.city);
+    if (byName) return byName;
+  }
+  return null;
+}
+function resolveFixtureStadiumId(f: any): string | null {
+  if (!f) return null;
+  if (f.stadiumId && findStadiumById(f.stadiumId)) return f.stadiumId;
+  const isFinal = isFinalMatch(f);
+  if (isFinal) {
+    if (f.comp === "cup") return findStadiumByNameCity("БСА Лужники", "Москва")?.id || null;
+    if (f.comp === "supercup") {
+      if (f.season === "2026/27" || String(f.date || "").startsWith("2026")) {
+        return findStadiumByNameCity("Стадион Нижний Новгород", "Нижний Новгород")?.id || null;
+      }
+      const v = getSuperCupVenue(f.season || S());
+      return findStadiumByNameCity(v.stadium, v.city)?.id || null;
+    }
+  }
+  if (f.stadium) {
+    const byFx = findStadiumByNameCity(f.stadium, f.city || (f.home ? team(f.home)?.city : ""));
+    if (byFx) return byFx.id;
+  }
+  const ht = f.home ? team(f.home) : null;
+  return ht ? (findStadiumForTeam(ht)?.id || ht.stadiumId || null) : null;
+}
+function ensureStadiumsSynced() {
+  if (!db) return;
+  if (!Array.isArray(db.stadiums)) db.stadiums = [];
+  db.stadiums = db.stadiums.filter(Boolean).map(normalizeStadiumRecord);
+  const firstSync = !db.settings?.stadiumsCatalogSyncedV1;
+  const byNameCity = new Map<string, StadiumRecord>();
+  for (const st of db.stadiums) {
+    const k = `${normStadStr(st.name)}|${normStadStr(st.city)}`;
+    if (!byNameCity.has(k)) byNameCity.set(k, st);
+  }
+  const changedCitiesForTeams = new Set<string>();
+  for (const t of db.teams || []) {
+    if (!t || !t.id) continue;
+    const cat = getCatalogArenaForTeam(t.name, t.stadium, t.city);
+    const prevCity = String(t.city || "");
+    if (firstSync && cat) {
+      const hadPlaceholderMoscow = !ALL_TEAMS_GEO[t.name] && (!t.stadium || !String(t.stadium).trim()) && t.city === "Москва" && cat.city !== "Москва";
+      if (!t.stadium || !String(t.stadium).trim()) {
+        t.stadium = cat.name;
+        t.city = cat.city;
+        t.lat = cat.lat;
+        t.lon = cat.lon;
+      } else if (normStadStr(t.stadium) === normStadStr(cat.name) || hadPlaceholderMoscow) {
+        if (!t.city || hadPlaceholderMoscow) t.city = cat.city;
+        if (t.lat == null || hadPlaceholderMoscow) t.lat = cat.lat;
+        if (t.lon == null || hadPlaceholderMoscow) t.lon = cat.lon;
+      }
+    } else if (cat) {
+      if (!t.stadium || !String(t.stadium).trim()) t.stadium = cat.name;
+      if (!t.city || !String(t.city).trim()) t.city = cat.city;
+      if (t.lat == null) t.lat = cat.lat;
+      if (t.lon == null) t.lon = cat.lon;
+    }
+    if (t.city && t.city !== prevCity) changedCitiesForTeams.add(t.id);
+    if (t.city && db.cityClimates && !db.cityClimates[t.city]) {
+      db.cityClimates[t.city] = getOrCreateCityClimate(t.city);
+    }
+    let stRec: StadiumRecord | null = t.stadiumId ? findStadiumById(t.stadiumId) : null;
+    if (!stRec) {
+      stRec = db.stadiums.find((s: StadiumRecord) => s.teamIds.includes(t.id) || s.teamId === t.id) || null;
+    }
+    if (!stRec && (t.stadium || cat)) {
+      const key = `${normStadStr(t.stadium || cat?.name)}|${normStadStr(t.city || cat?.city)}`;
+      stRec = byNameCity.get(key) || null;
+    }
+    if (!stRec) {
+      const foreignPreset = !cat ? getForeignPresetArena(t.name) : null;
+      if (cat && (!t.stadium || normStadStr(t.stadium) === normStadStr(cat.name))) {
+        stRec = createStadiumFromCatalog(cat, [t.id]);
+      } else {
+        stRec = normalizeStadiumRecord(makeDefaultStadiumFromTeam(t, uid));
+        if (cat && (!stRec.description || stRec.description.startsWith("Домашний стадион клуба"))) {
+          stRec.capacity = stRec.capacity || cat.capacity;
+          if (!stRec.address || stRec.address.startsWith("г. ")) stRec.address = cat.address;
+        } else if (foreignPreset) {
+          if (foreignPreset.capacity) stRec.capacity = foreignPreset.capacity;
+          if (foreignPreset.opened) stRec.opened = foreignPreset.opened;
+          if (foreignPreset.renovated) stRec.renovated = foreignPreset.renovated;
+          if (foreignPreset.pitchType) stRec.pitchType = foreignPreset.pitchType;
+          if (foreignPreset.roof) stRec.roof = foreignPreset.roof;
+          if (foreignPreset.category) stRec.category = foreignPreset.category;
+        }
+      }
+      db.stadiums.push(stRec);
+      byNameCity.set(`${normStadStr(stRec.name)}|${normStadStr(stRec.city)}`, stRec);
+    } else if (cat && normStadStr(stRec.name) === normStadStr(cat.name) && normStadStr(stRec.city) === normStadStr(cat.city)) {
+      if (!stRec.capacity) stRec.capacity = cat.capacity;
+      if (!stRec.opened && cat.opened) stRec.opened = cat.opened;
+      if (!stRec.renovated && cat.renovated) stRec.renovated = cat.renovated;
+      if (!stRec.lightsLux && cat.lightsLux) stRec.lightsLux = cat.lightsLux;
+      if (!stRec.address) stRec.address = cat.address;
+      if (stRec.lat == null) stRec.lat = cat.lat;
+      if (stRec.lon == null) stRec.lon = cat.lon;
+      if (!stRec.recordAttendance && cat.recordAttendance) stRec.recordAttendance = cat.recordAttendance;
+      if (!stRec.description || stRec.description.startsWith("Домашний стадион клуба")) stRec.description = cat.description;
+    }
+    t.stadiumId = stRec.id;
+    if (!t.stadium) t.stadium = stRec.name;
+    if (!t.city) t.city = stRec.city;
+    if (t.lat == null && stRec.lat != null) t.lat = stRec.lat;
+    if (t.lon == null && stRec.lon != null) t.lon = stRec.lon;
+  }
+  const teamsByStadium = new Map<string, string[]>();
+  for (const t of db.teams || []) {
+    if (!t?.id || !t.stadiumId) continue;
+    const arr = teamsByStadium.get(t.stadiumId) || [];
+    arr.push(t.id);
+    teamsByStadium.set(t.stadiumId, arr);
+  }
+  for (const st of db.stadiums as StadiumRecord[]) {
+    const linked = teamsByStadium.get(st.id) || [];
+    st.teamIds = [...new Set(linked)];
+    st.teamId = st.teamIds[0] || null;
+  }
+  for (const f of db.fixtures || []) {
+    if (!f || f.neutralField || isFinalMatch(f)) continue;
+    const ht = f.home ? team(f.home) : null;
+    if (!ht) continue;
+    if (!f.stadiumId && ht.stadiumId) f.stadiumId = ht.stadiumId;
+    if (!f.stadium && ht.stadium) f.stadium = ht.stadium;
+    if (!f.city && ht.city) f.city = ht.city;
+    if (firstSync && changedCitiesForTeams.has(ht.id) && f.status === "scheduled") {
+      f.stadium = ht.stadium;
+      f.city = ht.city;
+      f.stadiumId = ht.stadiumId;
+      assignFixtureWeather(f);
+    }
+  }
+  if (db.settings) db.settings.stadiumsCatalogSyncedV1 = true;
+}
 var db;
 var PG_STATE = null;
 function load() {
@@ -10333,7 +10580,7 @@ function load() {
     db.settings.aiLead240Migrated = true;
   }
   db.settings.chunks = 2;
-  for (const k of ["comps", "teams", "players", "fixtures", "derbies", "transfers", "llmlog", "tournaments", "transferRequests", "budgetHistory", "clubNotifications", "clubWatchlist", "clubCoachWatchlist", "staffOffers", "coachRequests", "staffRoles"]) {
+  for (const k of ["comps", "teams", "stadiums", "players", "fixtures", "derbies", "transfers", "llmlog", "tournaments", "transferRequests", "budgetHistory", "clubNotifications", "clubWatchlist", "clubCoachWatchlist", "staffOffers", "coachRequests", "staffRoles"]) {
     if (!Array.isArray(db[k])) db[k] = [];
   }
   for (const defComp of COMPS) {
@@ -10593,6 +10840,7 @@ function load() {
       });
     }
   }
+  ensureStadiumsSynced();
   const T = (n) => db.teams.find((t) => t.name === n);
   {
     const pairKey = (a, b) => [String(a || ""), String(b || "")].sort().join("|");
@@ -24334,14 +24582,36 @@ var pubTeam = (t, includePortrait = false) => {
   const rawStaff = getStaffForTeam(t.id);
   const coach = includePortrait ? rawCoach : sanitizeCoachForPublic(rawCoach);
   const staff = includePortrait ? rawStaff : rawStaff.map(sanitizeStaffForPublic);
+  const stRec = findStadiumForTeam(t);
   return {
     id: t.id,
     name: t.name,
     comp: t.comp,
     country: t.country || "",
     isAbroad: t.comp === "europe",
-    city: t.city,
-    stadium: t.stadium,
+    city: t.city || stRec?.city || "",
+    stadium: t.stadium || stRec?.name || "",
+    stadiumId: stRec?.id || t.stadiumId || null,
+    stadiumInfo: stRec ? {
+      id: stRec.id,
+      name: stRec.name,
+      city: stRec.city,
+      country: stRec.country,
+      capacity: stRec.capacity,
+      opened: stRec.opened,
+      renovated: stRec.renovated,
+      pitchType: stRec.pitchType,
+      heating: stRec.heating,
+      roof: stRec.roof,
+      lightsLux: stRec.lightsLux,
+      category: stRec.category,
+      address: stRec.address,
+      lat: stRec.lat,
+      lon: stRec.lon,
+      recordAttendance: stRec.recordAttendance,
+      description: stRec.description,
+      teamIds: stRec.teamIds
+    } : null,
     national: t.national || void 0,
     nationalForeign: !!t.nationalForeign,
     logo: official.startsWith("/assets/") ? official : t.logo || official,
@@ -24588,6 +24858,7 @@ var pubFx = (f, compact = false) => {
     avarReferee: (fixtureSupportsVar(f) || f.manualReferees) && (isRefereeManagedComp(f) || f.manualReferees || f.refereeId || f.refereeName) ? f.avarReferee || null : null,
     manualReferees: !!f.manualReferees,
     stadium,
+    stadiumId: resolveFixtureStadiumId(f),
     city,
     neutralField,
     weather: f.weather || null,
@@ -25197,6 +25468,7 @@ app.get("/api/match/:id", async (req, res) => {
         comp: m.ctx.comp,
         roundLabel: m.ctx.roundLabel,
         stadium: m.ctx.stadium,
+        stadiumId: resolveFixtureStadiumId(f),
         weather: (hasRich ? f.weather : fallbackW?.text) || m.ctx.weather || f.weather,
         weatherDetails: hasRich ? f.weatherDetails : fallbackW,
         derby: m.ctx.derby,
@@ -25228,7 +25500,8 @@ app.get("/api/match/:id", async (req, res) => {
     out.ctx = {
       comp: compName(f),
       roundLabel: roundLabel(f),
-      stadium: (H?.stadium ? H.stadium + ", " : "") + (H?.city || ""),
+      stadium: f.stadium ? (f.city && !String(f.stadium).includes(f.city) ? `${f.stadium}, ${f.city}` : f.stadium) : ((H?.stadium ? H.stadium + ", " : "") + (H?.city || "")),
+      stadiumId: resolveFixtureStadiumId(f),
       weather: hasRich ? f.weather : w.text,
       weatherDetails: hasRich ? f.weatherDetails : w,
       derby: dv ? dv.principled ? `\u041F\u0440\u0438\u043D\u0446\u0438\u043F\u0438\u0430\u043B\u044C\u043D\u044B\u0439 \u043C\u0430\u0442\u0447 (\u041D\u0415 \u0434\u0435\u0440\u0431\u0438): ${dv.name}. ${dv.note}` : `${dv.name}. ${dv.note}` : "\u043D\u0435\u0442",
@@ -27796,6 +28069,226 @@ app.get("/api/club/stats", needClub, async (req, res) => {
     return fail(res, err?.message || "\u041E\u0448\u0438\u0431\u043A\u0430 \u0437\u0430\u0433\u0440\u0443\u0437\u043A\u0438 \u0441\u0442\u0430\u0442\u0438\u0441\u0442\u0438\u043A\u0438", 500);
   }
 });
+function buildEnrichedStadiumsList() {
+  ensureStadiumsSynced();
+  const teamMap = new Map((db.teams || []).map((t: any) => [t.id, t]));
+  const compMap = new Map((db.comps || []).map((c: any) => [c.id, c.name]));
+  const doneFixtures = (db.fixtures || []).filter((f: any) => f && f.status === "done");
+  const countByStad = new Map<string, number>();
+  for (const f of doneFixtures) {
+    const sid = resolveFixtureStadiumId(f);
+    if (sid) countByStad.set(sid, (countByStad.get(sid) || 0) + 1);
+  }
+  return (db.stadiums || []).map((st: StadiumRecord) => {
+    const linkedTeams = (st.teamIds || [])
+      .map((tid) => teamMap.get(tid))
+      .filter(Boolean)
+      .map((t: any) => ({
+        id: t.id,
+        name: t.name,
+        comp: t.comp,
+        compName: compMap.get(t.comp) || t.comp || "",
+        logo: getTeamLogo(t.name, t.logo, t.comp),
+        city: t.city || st.city
+      }));
+    return {
+      ...st,
+      teams: linkedTeams,
+      matchesCount: countByStad.get(st.id) || 0
+    };
+  });
+}
+app.get("/api/stadiums", (req, res) => {
+  try {
+    const q = normStadStr(req.query.q);
+    const comp = String(req.query.comp || "").trim();
+    const pitch = String(req.query.pitch || "").trim();
+    const city = normStadStr(req.query.city);
+    const roof = String(req.query.roof || "").trim();
+    const category = String(req.query.category || "").trim();
+    let list = buildEnrichedStadiumsList();
+    if (q) {
+      list = list.filter((st: any) =>
+        normStadStr(st.name).includes(q) ||
+        normStadStr(st.city).includes(q) ||
+        normStadStr(st.address).includes(q) ||
+        (st.teams || []).some((t: any) => normStadStr(t.name).includes(q))
+      );
+    }
+    if (comp) {
+      list = list.filter((st: any) => (st.teams || []).some((t: any) => t.comp === comp));
+    }
+    if (pitch) list = list.filter((st: any) => st.pitchType === pitch);
+    if (city) list = list.filter((st: any) => normStadStr(st.city) === city);
+    if (roof) list = list.filter((st: any) => st.roof === roof);
+    if (category) list = list.filter((st: any) => st.category === category);
+    list.sort((a: any, b: any) => (b.capacity || 0) - (a.capacity || 0) || String(a.name).localeCompare(String(b.name), "ru"));
+    res.json({
+      stadiums: list,
+      total: list.length,
+      comps: (db.comps || []).filter((c: any) => c.type === "league" || c.type === "abroad" || c.id === "national"),
+      pitchTypes: [...STADIUM_PITCH_TYPES],
+      roofTypes: [...STADIUM_ROOF_TYPES],
+      categories: [...STADIUM_CATEGORIES]
+    });
+  } catch (err: any) {
+    console.error("[GET /api/stadiums]", err);
+    return fail(res, err?.message || "Ошибка загрузки стадионов", 500);
+  }
+});
+app.get("/api/stadiums/:id", (req, res) => {
+  try {
+    ensureStadiumsSynced();
+    const rawId = decodeURIComponent(String(req.params.id || "")).trim();
+    let st: StadiumRecord | null = findStadiumById(rawId);
+    if (!st) {
+      const t = team(rawId);
+      if (t) st = findStadiumForTeam(t);
+    }
+    if (!st) {
+      st = findStadiumByNameCity(rawId);
+    }
+    if (!st) return fail(res, "Стадион не найден", 404);
+    const compMap = new Map((db.comps || []).map((c: any) => [c.id, c.name]));
+    const teams = (st.teamIds || [])
+      .map((tid) => team(tid))
+      .filter(Boolean)
+      .map((t: any) => ({
+        id: t.id,
+        name: t.name,
+        comp: t.comp,
+        compName: compMap.get(t.comp) || t.comp || "",
+        logo: getTeamLogo(t.name, t.logo, t.comp),
+        city: t.city || st!.city,
+        coachName: getCoachForTeam(t.id)?.name || null
+      }));
+    const allAtStadium = (db.fixtures || []).filter((f: any) => f && resolveFixtureStadiumId(f) === st!.id);
+    const doneAtStadium = allAtStadium
+      .filter((f: any) => f.status === "done")
+      .sort((a: any, b: any) => realAt(b).getTime() - realAt(a).getTime());
+    const upcomingAtStadium = allAtStadium
+      .filter((f: any) => f.status === "scheduled" || f.status === "live" || f.status === "queued" || f.status === "generating")
+      .sort((a: any, b: any) => realAt(a).getTime() - realAt(b).getTime());
+    let totalGoals = 0, homeWins = 0, draws = 0, awayWins = 0;
+    for (const f of doneAtStadium) {
+      const hg = Number(f.hg ?? 0);
+      const ag = Number(f.ag ?? 0);
+      totalGoals += hg + ag;
+      if (hg > ag) homeWins++;
+      else if (hg < ag) awayWins++;
+      else draws++;
+    }
+    const climate = getOrCreateCityClimate(st.city);
+    res.json({
+      stadium: st,
+      teams,
+      upcomingMatches: upcomingAtStadium.slice(0, 12).map((f: any) => pubFx(f, true)),
+      recentMatches: doneAtStadium.slice(0, 15).map((f: any) => pubFx(f, true)),
+      stats: {
+        totalMatches: doneAtStadium.length,
+        avgGoals: doneAtStadium.length ? +(totalGoals / doneAtStadium.length).toFixed(2) : 0,
+        homeWins,
+        draws,
+        awayWins
+      },
+      climate: climate ? { city: climate.city, region: climate.region, lat: climate.lat, lon: climate.lon, elevationM: climate.elevationM } : null
+    });
+  } catch (err: any) {
+    console.error("[GET /api/stadiums/:id]", err);
+    return fail(res, err?.message || "Ошибка загрузки паспорта стадиона", 500);
+  }
+});
+app.post("/api/admin/stadium", admin, (req, res) => {
+  try {
+    ensureStadiumsSynced();
+    const b = req.body || {};
+    const existing = b.id ? findStadiumById(b.id) : null;
+    if (b.delete) {
+      if (!existing) return fail(res, "Стадион не найден", 404);
+      db.stadiums = (db.stadiums || []).filter((s: any) => s.id !== existing.id);
+      for (const t of db.teams || []) {
+        if (t.stadiumId === existing.id) {
+          t.stadiumId = null;
+        }
+      }
+      save();
+      return res.json({ ok: 1, stadiums: buildEnrichedStadiumsList() });
+    }
+    const name = String(b.name || "").trim();
+    const city = String(b.city || "").trim();
+    if (!name) return fail(res, "Укажите название стадиона");
+    if (!city) return fail(res, "Укажите город стадиона");
+    const targetTeamIds: string[] = Array.isArray(b.teamIds)
+      ? [...new Set(b.teamIds.map((x: any) => String(x || "").trim()).filter((tid: string) => !!team(tid)))]
+      : (existing ? existing.teamIds.slice() : []);
+    const nextRec = normalizeStadiumRecord({
+      ...(existing || {}),
+      id: existing ? existing.id : `st_${uid()}`,
+      name,
+      city,
+      country: b.country !== void 0 ? String(b.country || "Россия").trim() : (existing?.country || "Россия"),
+      capacity: b.capacity !== void 0 ? Number(b.capacity || 0) : (existing?.capacity || 0),
+      opened: b.opened !== void 0 ? (b.opened === "" || b.opened == null ? null : Number(b.opened)) : (existing?.opened ?? null),
+      renovated: b.renovated !== void 0 ? (b.renovated === "" || b.renovated == null ? null : Number(b.renovated)) : (existing?.renovated ?? null),
+      pitchType: b.pitchType || existing?.pitchType || "Гибридный",
+      heating: b.heating !== void 0 ? !!b.heating : (existing?.heating ?? true),
+      roof: b.roof || existing?.roof || "Козырёк над трибунами",
+      lightsLux: b.lightsLux !== void 0 ? (b.lightsLux === "" || b.lightsLux == null ? null : Number(b.lightsLux)) : (existing?.lightsLux ?? null),
+      category: b.category || existing?.category || "Категория 2",
+      address: b.address !== void 0 ? String(b.address || "").trim() : (existing?.address || ""),
+      lat: b.lat !== void 0 ? (b.lat === "" || b.lat == null ? null : Number(b.lat)) : (existing?.lat ?? null),
+      lon: b.lon !== void 0 ? (b.lon === "" || b.lon == null ? null : Number(b.lon)) : (existing?.lon ?? null),
+      recordAttendance: b.recordAttendance !== void 0 ? (b.recordAttendance === "" || b.recordAttendance == null ? null : Number(b.recordAttendance)) : (existing?.recordAttendance ?? null),
+      description: b.description !== void 0 ? String(b.description || "").trim() : (existing?.description || ""),
+      teamIds: targetTeamIds,
+      teamId: targetTeamIds[0] || null,
+      updatedAt: new Date().toISOString()
+    });
+    if (existing) {
+      const idx = db.stadiums.findIndex((s: any) => s.id === existing.id);
+      if (idx >= 0) db.stadiums[idx] = nextRec;
+      else db.stadiums.push(nextRec);
+    } else {
+      db.stadiums.push(nextRec);
+    }
+    const syncTeams = b.syncTeams !== false;
+    const targetSet = new Set(targetTeamIds);
+    for (const t of db.teams || []) {
+      if (t.stadiumId === nextRec.id && !targetSet.has(t.id)) {
+        t.stadiumId = null;
+      }
+      if (targetSet.has(t.id)) {
+        t.stadiumId = nextRec.id;
+        if (syncTeams) {
+          t.stadium = nextRec.name;
+          t.city = nextRec.city;
+          if (nextRec.lat != null) t.lat = nextRec.lat;
+          if (nextRec.lon != null) t.lon = nextRec.lon;
+        }
+      }
+    }
+    if (nextRec.city && !db.cityClimates?.[nextRec.city]) {
+      db.cityClimates ||= {};
+      db.cityClimates[nextRec.city] = getOrCreateCityClimate(nextRec.city);
+    }
+    if (syncTeams) {
+      for (const f of db.fixtures || []) {
+        if (f && f.status === "scheduled" && !f.neutralField && !isFinalMatch(f) && targetSet.has(f.home)) {
+          f.stadium = nextRec.name;
+          f.city = nextRec.city;
+          f.stadiumId = nextRec.id;
+          assignFixtureWeather(f);
+        }
+      }
+    }
+    ensureStadiumsSynced();
+    save();
+    res.json({ ok: 1, stadium: findStadiumById(nextRec.id) || nextRec, stadiums: buildEnrichedStadiumsList() });
+  } catch (err: any) {
+    console.error("[POST /api/admin/stadium]", err);
+    return fail(res, err?.message || "Ошибка сохранения стадиона", 500);
+  }
+});
 app.get("/api/club", needClub, (req, res) => {
   const t = team(req.tid), ro = rosterOf(req.tid), sq = squadOf(req.tid);
   const regSet = new Set(sq.map((p) => p.id));
@@ -30242,6 +30735,7 @@ app.get("/api/admin/overview", admin, async (req, res) => {
     })),
     foreignClubPresets: FOREIGN_CLUBS.map((c) => ({ id: c.id, name: c.name, country: c.country, league: c.league, flag: c.flag })),
     abroadPoolNames: [...new Set((db.players || []).map((p) => String(p.abroadClub || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ru")),
+    stadiumsCount: (db.stadiums || []).length,
     comps: getOfficialTechDefeatComps(),
     transferWindow: getTransferWindowState(),
     settings: {
@@ -31373,6 +31867,14 @@ app.post("/api/admin/team", admin, (req, res) => {
     if (db.squads) delete db.squads[t.id];
     if (db.tactics) delete db.tactics[t.id];
     if (Array.isArray(db.staff)) db.staff = db.staff.filter((s) => s.teamId !== t.id);
+    for (const st of db.stadiums || []) {
+      if (Array.isArray(st.teamIds) && st.teamIds.includes(t.id)) {
+        st.teamIds = st.teamIds.filter((id) => id !== t.id);
+        st.teamId = st.teamIds[0] || null;
+      } else if (st.teamId === t.id) {
+        st.teamId = null;
+      }
+    }
     db.teams = db.teams.filter((x) => x !== t);
     save();
     return res.json({ ok: 1 });
@@ -31388,20 +31890,41 @@ app.post("/api/admin/team", admin, (req, res) => {
   const logo = b.logo ? b.logo.trim() : t.logo || getTeamLogo(name, null, comp);
   const parentTeamId = b.parentTeamId && String(b.parentTeamId).trim() !== t.id && team(String(b.parentTeamId).trim()) ? String(b.parentTeamId).trim() : null;
   const country = b.country !== void 0 ? String(b.country || "").trim() : (t.country || "");
+  const requestedStadiumId = b.stadiumId ? String(b.stadiumId).trim() : "";
+  const linkedStadium = requestedStadiumId && requestedStadiumId !== "__new__" ? findStadiumById(requestedStadiumId) : null;
+  const nextCity = (b.city !== void 0 ? String(b.city || "").trim() : "") || (linkedStadium ? linkedStadium.city : (t.city || ""));
+  const nextStadiumName = (b.stadium !== void 0 ? String(b.stadium || "").trim() : "") || (linkedStadium ? linkedStadium.name : (t.stadium || ""));
+  const nextLat = b.lat === "" || b.lat == null ? (linkedStadium?.lat ?? t.lat ?? null) : +b.lat;
+  const nextLon = b.lon === "" || b.lon == null ? (linkedStadium?.lon ?? t.lon ?? null) : +b.lon;
   Object.assign(t, {
     name,
     comp,
     country,
     logo,
     parentTeamId,
-    city: b.city || "",
-    stadium: b.stadium || "",
-    lat: b.lat === "" || b.lat == null ? t.lat ?? null : +b.lat,
-    lon: b.lon === "" || b.lon == null ? t.lon ?? null : +b.lon,
+    city: nextCity,
+    stadium: nextStadiumName,
+    stadiumId: linkedStadium ? linkedStadium.id : (requestedStadiumId === "__new__" ? null : (t.stadiumId || null)),
+    lat: nextLat,
+    lon: nextLon,
     ...(typeof b.hasOwner === "boolean" ? { hasOwner: b.hasOwner } : {})
   });
+  if (!linkedStadium && t.stadiumId && t.stadium) {
+    const existingStad = findStadiumById(t.stadiumId);
+    if (existingStad && (existingStad.teamIds || []).length <= 1) {
+      existingStad.name = t.stadium;
+      if (t.city) existingStad.city = t.city;
+      if (t.country) existingStad.country = t.country;
+      if (t.lat != null) existingStad.lat = t.lat;
+      if (t.lon != null) existingStad.lon = t.lon;
+      existingStad.updatedAt = new Date().toISOString();
+    } else if (existingStad && normStadStr(existingStad.name) !== normStadStr(t.stadium)) {
+      t.stadiumId = null;
+    }
+  }
   if (isNew && t.budget == null) t.budget = comp === "europe" ? 1e7 : 5e5;
   ensureTeamCodes();
+  ensureStadiumsSynced();
   save();
   res.json({ ok: 1, team: pubTeam(t, true) });
 });

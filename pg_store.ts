@@ -138,6 +138,7 @@ const ARRAYS: Arr[] = [
   { key: 'staffOffers', table: 'staff_offers', cols: [gen('status', 'status')] },
   { key: 'staffRoles', table: 'staff_roles' },
   { key: 'friendlyRequests', table: 'friendly_requests', cols: [gen('status', 'status')] },
+  { key: 'stadiums', table: 'stadiums', cols: [gen('name', 'name'), gen('city', 'city'), gen('team_id', 'teamId')] },
 ];
 type Dict = { key: string; table: string };
 const DICTS: Dict[] = [

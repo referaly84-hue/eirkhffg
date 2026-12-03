@@ -571,7 +571,7 @@ function getApiCacheTtl(p) {
   if (p.startsWith('/national')) return 8000;
   if (p.startsWith('/club')) return 6000;
   if (p.startsWith('/admin/overview')) return 12000;
-  if (p.startsWith('/commentators') || p.startsWith('/admin/referees') || p.startsWith('/admin/coaches') || p.startsWith('/tournaments') || p.startsWith('/weather/cities')) return 15000;
+  if (p.startsWith('/commentators') || p.startsWith('/admin/referees') || p.startsWith('/admin/coaches') || p.startsWith('/tournaments') || p.startsWith('/weather/cities') || p.startsWith('/stadiums')) return 15000;
   return 0;
 }
 
@@ -3101,7 +3101,8 @@ function drawChrome() {
     ['#/leaders', 'Статистика'],
     ['#/predictions', 'Прогноз на тур'],
     ['#/tv', 'ТВ'],
-    ['#/national', 'Сборная']
+    ['#/national', 'Сборная'],
+    ['#/stadiums', 'Стадионы']
   );
   if (S.me?.role === 'admin') links.push(['#/weather', '🌤️ Погода']);
   if (S.me?.role === 'club') links.push(['#/club', 'Мой клуб']);
@@ -3207,7 +3208,7 @@ function route() {
       app.innerHTML = '<div class="panel"><div class="empty">Загрузка…</div></div>';
     }
   }, 90);
-  const R = { '': pgHome, undefined: pgHome, table: pgTable, fixtures: pgFixtures, match: pgMatch, draw: pgDraw, leaders: pgLeaders, predictions: async (app) => (await ensureExt()).renderPredictionsPage(app), tv: async (app) => (await ensureMatchTv()).renderMatchTvPage(app), national: pgNational, weather: (app, a, b) => { if (S.me?.role !== 'admin') { location.hash = '#/'; return pgHome(app); } return pgWeather(app, a, b); }, regulations: pgHome, club: pgClub, admin: pgAdmin, login: pgLogin, team: pgTeamStats };
+  const R = { '': pgHome, undefined: pgHome, table: pgTable, fixtures: pgFixtures, match: pgMatch, draw: pgDraw, leaders: pgLeaders, predictions: async (app) => (await ensureExt()).renderPredictionsPage(app), tv: async (app) => (await ensureMatchTv()).renderMatchTvPage(app), national: pgNational, stadiums: async (app, a) => (await ensureStadiums()).renderStadiumsPage(app, a), weather: (app, a, b) => { if (S.me?.role !== 'admin') { location.hash = '#/'; return pgHome(app); } return pgWeather(app, a, b); }, regulations: pgHome, club: pgClub, admin: pgAdmin, login: pgLogin, team: pgTeamStats };
   Promise.resolve((R[page] || pgHome)(app, a, b)).catch(x => {
     if (rSeq === ROUTE_SEQ && app && app.isConnected) {
       app.innerHTML = `<div class="panel warn">${e(x.message)}</div>`;
@@ -4847,7 +4848,7 @@ function drawMatch(app, id) {
     <span class="muted small">${e(c ? c.comp + (c.roundLabel ? ' · ' + c.roundLabel : '') : f.label)}</span>
   </div>
   <div class="score">
-  <div class="meta">${e(c ? c.comp + ', ' + c.roundLabel : f.label)}${c && c.stadium ? ' · ' + e(c.stadium) : (f.stadium ? ' · ' + e(f.stadium) : '')}${f.neutralField ? ' · <span class="tag" style="background:#fef3c7;color:#92400e;border-color:#fde047;font-weight:700">Нейтральное поле</span>' : ''}${mfHdrHtml}${tbHdrHtml}</div>
+  <div class="meta">${e(c ? c.comp + ', ' + c.roundLabel : f.label)}${(c && c.stadium) || f.stadium ? ` · <button type="button" data-open-stadium="${e(c?.stadiumId || f.stadiumId || f.home)}" title="Открыть паспорт стадиона" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:1px 7px;color:inherit;cursor:pointer;font-size:inherit">🏟 ${e((c && c.stadium) || f.stadium)}</button>` : ''}${f.neutralField ? ' · <span class="tag" style="background:#fef3c7;color:#92400e;border-color:#fde047;font-weight:700">Нейтральное поле</span>' : ''}${mfHdrHtml}${tbHdrHtml}</div>
   <div class="meta" style="font-size:12.5px;color:var(--muted);margin-top:2px;display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap">
     <span>🎮 Игровое: <b>${fmtD(f.gameDate || f.date)} ${f.gameTime || f.time || ''}</b></span> · 
     <span>⏰ Реальное: <b>${fmtD(f.realDate || f.date)} ${f.realTime ? f.realTime + ' МСК' : ''}</b></span>
@@ -7335,7 +7336,7 @@ async function renderTeamStatsView(container, teamId, opts = {}) {
             <div class="row" style="gap:6px;margin-bottom:3px;align-items:center;flex-wrap:wrap">
               <span class="tag" style="font-weight:700">${e(compName(team.comp))}</span>
               ${team.city ? `<span class="tag sm">${e(team.city)}</span>` : ''}
-              ${team.stadium ? `<span class="tag sm">🏟 ${e(team.stadium)}</span>` : ''}
+              ${team.stadium ? `<button type="button" class="tag sm" data-open-stadium="${e(team.stadiumId || team.id)}" title="Открыть паспорт стадиона" style="cursor:pointer">🏟 ${e(team.stadium)}${team.stadiumInfo?.capacity ? ` · ${Number(team.stadiumInfo.capacity).toLocaleString('ru-RU')} м.` : ''}</button>` : ''}
               <span class="tag sm" style="background:#f0fdf4;color:#166534;font-weight:700">${periodLabel}</span>
             </div>
             <h2 style="margin:0;font-size:22px">${e(team.name)} · Статистика</h2>
@@ -8005,7 +8006,7 @@ async function pgClub(app) {
           ? `<span class="tag" style="background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;font-weight:700" title="У клуба нет владельца: состав и тактику выбирает ИИ, техническое поражение не назначается">🤖 Без владельца (ИИ · без ТП)</span>`
           : `<span class="tag" style="background:#f0fdf4;color:#166534;border-color:#86efac;font-weight:700" title="Клуб с владельцем: обязательны заявка, штаб, состав и выезд (иначе ТП 0:3)">👤 С владельцем (контроль обязательств)</span>`}
         ${c.team.city ? `<span class="tag">${e(c.team.city)}</span>` : ''}
-        ${c.team.stadium ? `<span class="tag">🏟 ${e(c.team.stadium)}</span>` : ''}
+        ${c.team.stadium ? `<button type="button" class="tag" data-open-stadium="${e(c.team.stadiumId || c.team.id)}" title="Открыть паспорт стадиона" style="cursor:pointer">🏟 ${e(c.team.stadium)}${c.team.stadiumInfo?.capacity ? ` · ${Number(c.team.stadiumInfo.capacity).toLocaleString('ru-RU')} м.` : ''}</button>` : ''}
         <span class="tag" style="background:${(c.budget || 0) < 0 ? '#fee2e2' : '#fef3c7'};color:${(c.budget || 0) < 0 ? '#991b1b' : '#92400e'};font-weight:800">💰 Бюджет: ${e(c.formattedBudget || ((c.budget || 0) < 0 ? '-€' + Math.abs(Math.round(c.budget || 0)).toLocaleString('ru-RU') : '€' + Math.round(c.budget || 0).toLocaleString('ru-RU')))}</span>
       </div>
       <h1 style="margin:0">${e(c.team.name)}</h1>
@@ -14808,6 +14809,7 @@ async function pgAdmin(app) {
     ['coaches', `Тренеры и штаб${ov.pendingCoachRequestsCount ? ' (' + ov.pendingCoachRequestsCount + ')' : ''}`],
     ['tournaments', 'Турниры'],
     ['clubs', 'Клубы и логотипы'],
+    ['stadiums', '🏟️ Стадионы'],
     ['participants', '👥 Участники'],
     ['bot_msg', '✉️ Рассылка в бот'],
     ['channels', '📡 Каналы'],
@@ -15528,7 +15530,7 @@ async function pgAdmin(app) {
       <p class="muted small"><b>Разделение управления:</b> клубам <b>👤 с владельцем</b> при невыполнении обязательств (заявка, штаб, состав, выезд) назначается ТП 0:3; клубам <b>🤖 без владельца</b> подавать состав вручную не нужно — ИИ сам выбирает состав и тактику без ТП.</p>
       <div class="wrap"><table><thead><tr><th class="l">Эмблема</th><th class="l">Команда</th><th class="l">Управление</th><th class="l">Лига / Регион</th><th class="l">Код</th><th>В составе</th><th>Заявка на сезон</th><th></th></tr></thead><tbody>${shownTeams.map(t => `<tr>
         <td class="l"><img class="t-logo md" src="${t.logo}" alt="${e(t.name)}"/></td>
-        <td class="l"><b>${e(t.name)}</b>${t.country && t.comp === 'europe' ? `<div class="small muted">🌍 ${e(t.country)}</div>` : ''}</td>
+        <td class="l"><b>${e(t.name)}</b>${t.country && t.comp === 'europe' ? `<div class="small muted">🌍 ${e(t.country)}</div>` : ''}${t.stadium ? `<div class="small muted"><button type="button" data-open-stadium="${e(t.stadiumId || t.id)}" style="background:none;border:0;padding:0;color:var(--green);cursor:pointer;font-size:12px;text-align:left">🏟 ${e(t.stadium)}${t.city ? ` · ${e(t.city)}` : ''}${t.stadiumInfo?.capacity ? ` (${Number(t.stadiumInfo.capacity).toLocaleString('ru-RU')})` : ''}</button></div>` : ''}</td>
         <td class="l" style="white-space:nowrap">
           <button type="button" class="btn sm" data-toggle-owner="${t.id}" data-cur-owner="${t.hasOwner ? '1' : '0'}" style="${t.hasOwner ? 'background:#dcfce7;color:#166534;border:1px solid #86efac' : 'background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe'}" title="${t.hasOwner ? 'Есть владелец (строгие обязательства, иначе ТП). Нажмите, чтобы передать ИИ' : 'Без владельца (ИИ выбирает состав и тактику, ТП не назначается). Нажмите, чтобы назначить владельца'}">${t.hasOwner ? '👤 Владелец' : '🤖 ИИ (без ТП)'}</button>
         </td>
@@ -15775,7 +15777,10 @@ async function pgAdmin(app) {
       <label>Логотип (SVG Data URI или URL ссылки на картинку)</label>
       <input id="tlogo" value="${e(curLogo)}" placeholder="Оставьте пустым для авто-генерации герба">
       <label>Город</label><input id="tci" value="${e(t?.city || '')}">
-      <label>Стадион</label><input id="ts" value="${e(t?.stadium || '')}">
+      <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap">
+        <div style="flex:1;min-width:220px"><label>Стадион</label><input id="ts" value="${e(t?.stadium || '')}"></div>
+        ${t ? `<button type="button" class="btn alt sm" id="t_open_stad_pass" style="margin-bottom:2px">🏟️ Паспорт арены</button>` : ''}
+      </div>
       <div class="row">
         <div style="flex:1"><label>Широта (для погоды)</label><input id="tla" value="${t?.lat ?? ''}"></div>
         <div style="flex:1"><label>Долгота</label><input id="tlo" value="${t?.lon ?? ''}"></div>
@@ -15788,6 +15793,13 @@ async function pgAdmin(app) {
         <button class="btn" id="tsv">Сохранить</button>
         ${t ? '<button class="btn alt" id="trg">Новый код</button><button class="btn alt" id="tcc">Убрать код</button><button class="btn red" id="tdl">Удалить</button>' : ''}
       </div>`, m => {
+        const stadPassBtn = m.querySelector('#t_open_stad_pass');
+        if (stadPassBtn && t) {
+          stadPassBtn.onclick = async () => {
+            const stMod = await ensureStadiums();
+            stMod.openStadiumModal(t.stadiumId || t.id, t);
+          };
+        }
         const inpLogo = m.querySelector('#tlogo');
         const prevImg = m.querySelector('#prevImg');
         inpLogo.oninput = () => {
@@ -16695,6 +16707,9 @@ async function pgAdmin(app) {
         executeSend();
       }
     };
+  }
+  else if (AT === 'stadiums') {
+    await ensureStadiums().then(m => m.renderAdminStadiumsTab(ab, ov, re));
   }
   else if (AT === 'channels') {
     await ensureChannels().then(m => m.renderAdminChannelsTab(ab, ov, re));
@@ -25036,6 +25051,26 @@ function ensureMatchTv() {
     check();
   });
 }
+function ensureStadiums() {
+  if (window.__RPL_STADIUMS__) return Promise.resolve(window.__RPL_STADIUMS__);
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const check = () => {
+      if (window.__RPL_STADIUMS__) return resolve(window.__RPL_STADIUMS__);
+      if (Date.now() - started > 10000) return reject(new Error('Модуль стадионов не загрузился'));
+      setTimeout(check, 20);
+    };
+    check();
+  });
+}
+document.addEventListener('click', (ev) => {
+  const btn = ev.target && ev.target.closest ? ev.target.closest('[data-open-stadium]') : null;
+  if (!btn) return;
+  const sid = btn.getAttribute('data-open-stadium');
+  if (!sid) return;
+  ev.preventDefault();
+  ensureStadiums().then(m => m.openStadiumModal(sid)).catch(() => {});
+});
 
 /* прячем подсказку «прокручивайте таблицу», если таблица и так помещается */
 (function(){
