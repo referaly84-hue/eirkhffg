@@ -220,6 +220,7 @@ export interface ChannelsServerContext {
   nowMskParts: () => { dateStr: string; hour: number; minute: number };
   ruDateStr: (dateStr: string) => string;
   splitTgText: (text: string, maxLen?: number) => string[];
+  getMatchOfTheTourInfo?: (f: any) => { isMatchOfTheTour: boolean; reason: string; manual: boolean | null };
   rootDir: string;
   onDailyMidnightExtra?: (dateStr: string) => Promise<void>;
   onRoundCompletedExtra?: (finishedFixture: any) => Promise<void>;
@@ -698,6 +699,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
         seenPairKeys.add(pairKey);
         const hTeam = ctx.team(f.home);
         const aTeam = ctx.team(f.away);
+        const mot = ctx.getMatchOfTheTourInfo ? ctx.getMatchOfTheTourInfo(f) : null;
         out.push({
           id: f.id,
           comp,
@@ -718,6 +720,8 @@ export function createChannelsController(ctx: ChannelsServerContext) {
           hg: f.hg,
           ag: f.ag,
           pen: f.pen,
+          isMatchOfTheTour: !!mot?.isMatchOfTheTour,
+          matchOfTheTourReason: mot?.isMatchOfTheTour ? mot.reason : "",
         });
       }
     } else {
@@ -729,6 +733,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
         const hName = ctx.tn(f.home);
         const aName = ctx.tn(f.away);
         const hTeam = ctx.team(f.home);
+        const mot = ctx.getMatchOfTheTourInfo ? ctx.getMatchOfTheTourInfo(f) : null;
         out.push({
           id: f.id,
           comp,
@@ -749,6 +754,8 @@ export function createChannelsController(ctx: ChannelsServerContext) {
           hg: f.hg,
           ag: f.ag,
           pen: f.pen,
+          isMatchOfTheTour: !!mot?.isMatchOfTheTour,
+          matchOfTheTourReason: mot?.isMatchOfTheTour ? mot.reason : "",
         });
       }
     }
@@ -764,6 +771,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
     const aName = ctx.tn(f.away);
     const hTeam = ctx.team(f.home);
     const aTeam = ctx.team(f.away);
+    const mot = ctx.getMatchOfTheTourInfo ? ctx.getMatchOfTheTourInfo(f) : null;
     return {
       id: f.id,
       comp,
@@ -784,6 +792,8 @@ export function createChannelsController(ctx: ChannelsServerContext) {
       hg: f.hg,
       ag: f.ag,
       pen: f.pen,
+      isMatchOfTheTour: !!mot?.isMatchOfTheTour,
+      matchOfTheTourReason: mot?.isMatchOfTheTour ? mot.reason : "",
     };
   }
 
@@ -818,9 +828,18 @@ export function createChannelsController(ctx: ChannelsServerContext) {
       const hName = truncText(it.homeName, twoCols ? 13 : 22);
       const aName = truncText(it.awayName, twoCols ? 13 : 22);
       const midX = x + w / 2;
+      const isMot = !!it.isMatchOfTheTour;
+      const cardFill = isMot ? "#191c2b" : "#0f172a";
+      const cardStroke = isMot ? `stroke="#facc15" stroke-opacity="0.78" stroke-width="1.8"` : `stroke="#ffffff" stroke-opacity="0.12"`;
+      const motBadgeSvg = isMot
+        ? (twoCols
+            ? `<rect x="${x + 14}" y="${y + 4}" width="84" height="14" rx="4" fill="#facc15"/><text x="${x + 56}" y="${y + 14}" text-anchor="middle" fill="#09111a" font-family="'Noto Sans Display',sans-serif" font-weight="900" font-size="9">★ МАТЧ ТУРА</text>`
+            : `<rect x="${x + w - 134}" y="${y + 12}" width="114" height="20" rx="5" fill="#facc15"/><text x="${x + w - 77}" y="${y + 26}" text-anchor="middle" fill="#09111a" font-family="'Noto Sans Display',sans-serif" font-weight="900" font-size="10.5">★ МАТЧ ТУРА</text>`)
+        : "";
       return `
         <g>
-          <rect x="${x}" y="${y}" width="${w}" height="78" rx="12" fill="#0f172a" fill-opacity="0.88" stroke="#ffffff" stroke-opacity="0.12"/>
+          <rect x="${x}" y="${y}" width="${w}" height="78" rx="12" fill="${cardFill}" fill-opacity="0.92" ${cardStroke}/>
+          ${motBadgeSvg}
           <rect x="${x + 14}" y="${y + 18}" width="76" height="42" rx="8" fill="${meta.primary}" fill-opacity="0.9"/>
           <text x="${x + 52}" y="${y + 45}" text-anchor="middle" fill="#ffffff" font-family="'JetBrains Mono','Noto Sans',monospace" font-weight="800" font-size="16">${svgEsc(timeStr)}</text>
           ${twoCols ? `
@@ -836,7 +855,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
             <text x="${midX + 8}" y="${y + 45}" text-anchor="middle" fill="#facc15" font-family="'JetBrains Mono','Noto Sans',monospace" font-weight="800" font-size="18">${svgEsc(scoreOrVs)}</text>
             <image href="${l.a}" x="${midX + 44}" y="${y + 15}" width="48" height="48"/>
             <text x="${midX + 104}" y="${y + 45}" fill="#f8fafc" font-family="'Noto Sans',sans-serif" font-weight="700" font-size="21">${svgEsc(aName)}</text>
-            <text x="${x + w - 20}" y="${y + 44}" text-anchor="end" fill="#94a3b8" font-family="'Noto Sans',sans-serif" font-weight="500" font-size="14">${svgEsc(truncText(it.roundLabel || "", 24))}</text>
+            <text x="${x + w - 20}" y="${y + (isMot ? 56 : 44)}" text-anchor="end" fill="#94a3b8" font-family="'Noto Sans',sans-serif" font-weight="500" font-size="14">${svgEsc(truncText(it.roundLabel || "", 24))}</text>
           `}
         </g>
       `;
@@ -1213,7 +1232,9 @@ export function createChannelsController(ctx: ChannelsServerContext) {
         const tm = ctx.esc(String(it.realTime || "19:00").slice(0, 5));
         const stStr = it.status === "done" ? ` — <b>${it.hg ?? 0}:${it.ag ?? 0}</b>` : it.status === "live" ? " — 🔴 LIVE" : "";
         const venue = it.stadium ? ` <i>(${ctx.esc(it.stadium)})</i>` : "";
-        lines.push(`⏰ <b>${tm} МСК</b> · ${ctx.esc(it.homeName)} — ${ctx.esc(it.awayName)}${stStr}${venue}`);
+        const motPrefix = it.isMatchOfTheTour ? `⭐ <b>МАТЧ ТУРА</b> · ` : "";
+        const motTag = it.isMatchOfTheTour && it.matchOfTheTourReason ? ` — <i>${ctx.esc(it.matchOfTheTourReason)}</i>` : "";
+        lines.push(`${motPrefix}⏰ <b>${tm} МСК</b> · ${ctx.esc(it.homeName)} — ${ctx.esc(it.awayName)}${stStr}${venue}${motTag}`);
       }
     }
     if (siteUrl) lines.push("", `🌐 Прямые трансляции и составы: ${ctx.esc(siteUrl)}`);

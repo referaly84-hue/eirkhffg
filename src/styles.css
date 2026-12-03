@@ -971,3 +971,177 @@ img,svg,video{max-width:100%}
   .pitch-edit-nat{font-size:8.5px;padding:1px 3px}
 }
 
+/* ═══════════ МАТЧ ТУРА ═══════════ */
+.fx.fx-mot{
+  background:linear-gradient(90deg,rgba(240,196,25,0.12) 0%,rgba(240,196,25,0.03) 65%,transparent 100%);
+  border:1px solid rgba(217,119,6,0.38);
+  margin:4px 0;
+}
+a.fxl.fx-mot:hover{
+  background:rgba(240,196,25,0.17);
+}
+.tag.mot{
+  background:#fefce8;
+  color:#854d0e;
+  border-color:#f59e0b;
+  font-weight:700;
+  white-space:nowrap;
+}
+.mot-spotlight{
+  background:linear-gradient(135deg,#0b261b 0%,#123a29 55%,#184934 100%);
+  color:#ffffff;
+  border:1px solid rgba(240,196,25,0.48);
+  border-radius:12px;
+  padding:18px 20px;
+  margin-bottom:16px;
+  box-shadow:0 6px 20px rgba(13,47,33,0.22);
+  font-variant-numeric:tabular-nums;
+}
+.mot-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  flex-wrap:wrap;
+  margin-bottom:14px;
+}
+.mot-kicker{
+  font:700 12px Unbounded,sans-serif;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  color:var(--yellow);
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+}
+.mot-meta-line{
+  font-size:12.5px;
+  color:#cfe3d6;
+  font-weight:500;
+}
+.mot-teams{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  align-items:center;
+  gap:14px;
+  padding:12px 0;
+  border-top:1px solid rgba(255,255,255,0.12);
+  border-bottom:1px solid rgba(255,255,255,0.12);
+}
+.mot-team{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  min-width:0;
+}
+.mot-team.r{
+  justify-content:flex-end;
+  text-align:right;
+}
+.mot-team-info{
+  min-width:0;
+}
+.mot-team-name{
+  font:700 18px Unbounded,sans-serif;
+  line-height:1.22;
+  color:#ffffff;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.mot-team-rank{
+  font-size:12px;
+  color:#b8d2c1;
+  margin-top:2px;
+}
+.mot-center{
+  text-align:center;
+  min-width:108px;
+}
+.mot-score{
+  font:700 26px Unbounded,sans-serif;
+  letter-spacing:.03em;
+  color:#fff;
+  background:rgba(0,0,0,0.34);
+  border:1px solid rgba(255,255,255,0.14);
+  border-radius:9px;
+  padding:5px 14px;
+  display:inline-block;
+  white-space:nowrap;
+}
+.mot-time-sub{
+  font-size:11.5px;
+  color:#cfe3d6;
+  margin-top:4px;
+}
+.mot-foot{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+  margin-top:12px;
+  font-size:12.5px;
+  color:#cfe3d6;
+}
+.mot-foot-info{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-wrap:wrap;
+}
+.mot-cta{
+  background:var(--yellow);
+  color:#1c1917;
+  border:0;
+  border-radius:7px;
+  padding:8px 14px;
+  font-weight:700;
+  font-size:13px;
+  white-space:nowrap;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  text-decoration:none;
+  transition:filter .15s;
+}
+.mot-cta:hover{
+  filter:brightness(1.06);
+  text-decoration:none;
+}
+.mot-round-banner{
+  background:linear-gradient(135deg,#fffef5 0%,#fef9e6 100%);
+  border:1px solid rgba(217,119,6,0.42);
+  border-radius:10px;
+  padding:12px 15px;
+  margin-bottom:12px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+}
+.mot-match-strip{
+  background:linear-gradient(135deg,#fffef4 0%,#fef9e7 100%);
+  border:1px solid rgba(217,119,6,0.48);
+  border-radius:10px;
+  padding:12px 16px;
+  margin-bottom:16px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+  font-variant-numeric:tabular-nums;
+}
+@media(max-width:680px){
+  .mot-spotlight{padding:14px 12px}
+  .mot-teams{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px;padding:10px 0}
+  .mot-team{flex-direction:column;text-align:center;gap:6px}
+  .mot-team.r{flex-direction:column-reverse;text-align:center}
+  .mot-team-name{font-size:13px}
+  .mot-center{min-width:74px}
+  .mot-score{font-size:18px;padding:4px 9px}
+  .mot-cta{width:100%;justify-content:center}
+}
+
+

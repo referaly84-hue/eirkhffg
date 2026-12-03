@@ -418,6 +418,24 @@ function ensureExtStyles() {
       flex-direction:column;
       gap:12px;
     }
+    .pred-card.pred-card-mot{
+      border-color:rgba(217,119,6,0.55);
+      background:linear-gradient(180deg,#fffdf4 0%,#ffffff 120px);
+    }
+    .pred-mot-bar{
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:8px;
+      flex-wrap:wrap;
+      padding:6px 10px;
+      border-radius:8px;
+      background:#fefce8;
+      border:1px solid rgba(217,119,6,0.38);
+      font-size:11.5px;
+      font-weight:700;
+      color:#854d0e;
+    }
     .pred-card-head{
       display:flex;
       align-items:center;
@@ -3266,8 +3284,15 @@ function renderPredictionsContent(app: HTMLElement, data: any) {
               ? `<span style="color:#b45309;font-weight:600" data-fx-lock="${betCloseAt}">⏳ Приём ещё ${fmtShortCooldown(remCloseMs)}</span>`
               : `<span>${e(f.date)} · ${e(f.time)}</span>`;
 
+          const isMot = !!f.isMatchOfTheTour;
           return `
-          <div class="pred-card" data-fx-card="${e(f.id)}" style="${isBetClosed ? 'opacity:0.72' : ''}">
+          <div class="pred-card${isMot ? ' pred-card-mot' : ''}" data-fx-card="${e(f.id)}" style="${isBetClosed ? 'opacity:0.72' : ''}">
+            ${isMot ? `
+              <div class="pred-mot-bar">
+                <span>⭐ МАТЧ ТУРА${f.matchOfTheTourReason ? ` · ${e(f.matchOfTheTourReason)}` : ''}</span>
+                <span>+2 бонус-очка за заход</span>
+              </div>
+            ` : ''}
             <div class="pred-card-head">
               <span><b>${e(f.compName)}</b> · ${e(f.label)}</span>
               ${closeBadgeHtml}
@@ -3568,7 +3593,7 @@ function renderPredictionsContent(app: HTMLElement, data: any) {
               }</td>
               <td>${
                 p.status === 'won'
-                  ? `+${p.pointsAwarded} очк. / +${fmtCoins(p.coinsWon)} мон.`
+                  ? `+${p.pointsAwarded} очк.${p.motBonusAwarded > 0 ? ` <span class="small" style="color:#b45309;font-weight:700">(+${p.motBonusAwarded} Матч тура)</span>` : ''} / +${fmtCoins(p.coinsWon)} мон.`
                   : p.status === 'void'
                     ? `+${fmtCoins(p.coinsWon)} мон.`
                     : '—'

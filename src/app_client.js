@@ -3269,7 +3269,11 @@ const fxRow = (f, showComp = false) => {
     ? `#/match/${f.fixtureId || f.id}`
     : ((f.isNationalU21 || f.comp === 'national_u21') ? '#/national/u21' : '#/national');
 
-  return `<a href="${rowHref}" class="fx fxl" title="${tooltipText}${showComp === true && f.label ? ' · ' + e(f.label) : ''}">
+  const motBadge = f.isMatchOfTheTour
+    ? `<span class="tag mot" title="${e(f.matchOfTheTourReason || 'Главный матч тура')}">⭐ Матч тура</span>`
+    : '';
+
+  return `<a href="${rowHref}" class="fx fxl${f.isMatchOfTheTour ? ' fx-mot' : ''}" title="${tooltipText}${showComp === true && f.label ? ' · ' + e(f.label) : ''}">
   <div class="d">${ti.dateStr}${ti.timeStr ? ' · ' + ti.timeStr : ''} <span style="display:inline-flex;align-items:center;gap:3px;vertical-align:middle">${badgeHtml}${compBadgeHtml}</span></div>
   <div class="t r">
     <span class="t-name">${e(f.homeName)}</span>
@@ -3281,6 +3285,7 @@ const fxRow = (f, showComp = false) => {
     <span class="t-name">${e(f.awayName)}</span>
   </div>
   <div class="x row" style="justify-content:flex-end;gap:5px">
+    ${motBadge}
     ${f.neutralField && showComp !== true ? '<span class="tag" style="background:#fef3c7;color:#92400e;border-color:#fde047;font-size:10.5px">нейтральное поле</span>' : ''}
     ${f.groupId && showComp !== true ? `<span class="tag" style="background:#f1f5f9;color:#334155;border-color:#cbd5e1;font-size:11px">Группа ${f.groupId}</span>` : ''}
     ${f.weatherShort ? `<span class="tag weather-pill" title="Погода: ${e(f.weather || '')}" style="background:#f0f9ff;color:#0369a1;border-color:#bae6fd;font-size:11px;font-weight:600">${e(f.weatherShort)}</span>` : ''}
@@ -3743,6 +3748,71 @@ async function pgHome(app) {
     .sort((a, b) => fxRealTs(b) - fxRealTs(a) || String((b.date || '') + (b.time || '')).localeCompare(String((a.date || '') + (a.time || ''))))
     .slice(0, 3);
 
+  const pickMotCandidate = (pool) => {
+    const motPool = pool.filter(f => f && f.isMatchOfTheTour);
+    if (!motPool.length) return null;
+    const liveMot = motPool.find(f => f.status === 'live');
+    if (liveMot) return liveMot;
+    const upcomingMot = motPool.filter(f => isUpcomingStatus(f)).sort(sortUpcoming);
+    if (upcomingMot.length) {
+      const futureUpcoming = upcomingMot.find(f => fxRealTs(f) >= nowMs - upcomingGraceMs);
+      if (futureUpcoming) return futureUpcoming;
+    }
+    const doneMot = motPool.filter(f => f.status === 'done').sort((a, b) => fxRealTs(b) - fxRealTs(a));
+    if (doneMot.length) return doneMot[0];
+    return upcomingMot[0] || motPool[0];
+  };
+  const motFx = pickMotCandidate(leagueFx) || pickMotCandidate(allFx.filter(f => f.comp === 'rpl')) || pickMotCandidate(allFx);
+  const posMap = new Map(tb.map(r => [r.id, r]));
+  const motSpotlightHtml = (() => {
+    if (!motFx) return '';
+    const motTi = formatMatchTime(motFx);
+    const motHomeLogo = motFx.homeLogo || teamLogo(motFx.home);
+    const motAwayLogo = motFx.awayLogo || teamLogo(motFx.away);
+    const motHPos = motFx.comp === resolvedTableComp ? posMap.get(motFx.home) : null;
+    const motAPos = motFx.comp === resolvedTableComp ? posMap.get(motFx.away) : null;
+    const motScoreTxt = (motFx.status === 'done' || motFx.status === 'live') ? `${motFx.hg ?? 0} : ${motFx.ag ?? 0}` : (motTi.timeStr || '19:30');
+    const motStatusTxt = motFx.status === 'live'
+      ? 'Идёт прямой эфир'
+      : motFx.status === 'done'
+        ? `Финальный счёт${motFx.pen ? ` · пен. ${motFx.pen.hg}:${motFx.pen.ag}` : ''}`
+        : `${motTi.dateStr}${motTi.timeStr ? ' · ' + motTi.timeStr : ''}`;
+    const motCap = Number(motFx.stadiumCapacity || 0);
+    return `<section class="mot-spotlight" aria-label="Матч тура">
+      <div class="mot-head">
+        <div class="mot-kicker"><span>⭐</span><span>Матч тура</span>${motFx.matchOfTheTourReason ? `<span style="color:#ffffff;font-weight:600;text-transform:none;letter-spacing:0">· ${e(motFx.matchOfTheTourReason)}</span>` : ''}</div>
+        <div class="mot-meta-line">${e(compName(motFx.comp))}${motFx.label ? ` · ${e(motFx.label)}` : ''}</div>
+      </div>
+      <div class="mot-teams">
+        <div class="mot-team r">
+          <div class="mot-team-info">
+            <div class="mot-team-name">${e(motFx.homeName)}</div>
+            ${motHPos ? `<div class="mot-team-rank">${motHPos.pos}-е место · ${motHPos.pts} очк.</div>` : ''}
+          </div>
+          ${motHomeLogo ? `<img class="t-logo lg" src="${motHomeLogo}" alt="${e(motFx.homeName)}" loading="lazy"/>` : ''}
+        </div>
+        <div class="mot-center">
+          <div class="mot-score">${e(motScoreTxt)}</div>
+          <div class="mot-time-sub">${e(motStatusTxt)}</div>
+        </div>
+        <div class="mot-team">
+          ${motAwayLogo ? `<img class="t-logo lg" src="${motAwayLogo}" alt="${e(motFx.awayName)}" loading="lazy"/>` : ''}
+          <div class="mot-team-info">
+            <div class="mot-team-name">${e(motFx.awayName)}</div>
+            ${motAPos ? `<div class="mot-team-rank">${motAPos.pos}-е место · ${motAPos.pts} очк.</div>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="mot-foot">
+        <div class="mot-foot-info">
+          ${motFx.stadium ? `<button type="button" data-open-stadium="${e(motFx.stadiumId || motFx.home)}" title="Открыть паспорт стадиона" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.22);border-radius:6px;padding:3px 9px;color:#fff;cursor:pointer;font-size:12px">🏟 ${e(motFx.stadium)}${motCap > 0 ? ` (${motCap.toLocaleString('ru-RU')} м.)` : ''}</button>` : ''}
+          ${motFx.commentator?.label ? `<span>🎙️ ${e(motFx.commentator.label)}</span>` : ''}
+        </div>
+        <a href="#/match/${e(motFx.fixtureId || motFx.id)}" class="mot-cta">Открыть трансляцию →</a>
+      </div>
+    </section>`;
+  })();
+
   const tableTitle = resolvedTableComp === 'fnl'
     ? 'Таблица ФНЛ (Первая лига)'
     : resolvedTableComp === 'rpl'
@@ -3753,6 +3823,7 @@ async function pgHome(app) {
   app.innerHTML = `<h1>Сезон ${e(S.st?.season || '2026/27')}</h1>
 
   ${live.length ? `<div class="panel"><h3><span class="live-dot"></span>Сейчас идут</h3>${live.map(f => fxRow(f, true)).join('')}</div>` : ''}
+  ${motSpotlightHtml}
   <div class="grid g2">
     <div>
       ${myTeamId ? `<div class="panel"><h3>Ближайшие матчи команды${myTeam?.name ? ` <span class="tag" style="margin-left:6px;font-weight:600;vertical-align:middle">${e(myTeam.name)}</span>` : ''}</h3>${teamNext.length ? teamNext.map(f => fxRow(f, true)).join('') : '<div class="empty">У команды пока нет ближайших матчей.</div>'}</div>` : ''}
@@ -4605,7 +4676,21 @@ async function pgFixtures(app, comp = 'rpl', round) {
   ${renderCompTabs(comp, 'fixtures')}
   ${infoBadge}
   ${cupFilterTabs}
-  ${all.length ? `<div class="row sp" style="margin-bottom:12px"><button class="btn alt sm" id="pv" ${i <= 0 ? 'disabled' : ''}>← Назад</button><b>${e(cur)}</b><button class="btn alt sm" id="nx" ${i >= rounds.length - 1 ? 'disabled' : ''}>Вперёд →</button></div>${adminRoundShiftBar}<div class="panel">${list.map(f => fxRow(f, isNationalComp || comp === 'friendly_match')).join('')}</div>` : `<div class="empty panel">${isNationalComp ? 'Товарищеские матчи сборной ещё не назначены.' : 'Расписание ещё не создано — администратор сделает это в разделе «Админка».'}</div>`}`;
+  ${all.length ? (() => {
+    const motInRound = list.find(f => f.isMatchOfTheTour);
+    const motBanner = motInRound ? (() => {
+      const mti = formatMatchTime(motInRound);
+      return `<div class="mot-round-banner">
+        <div style="min-width:0">
+          <div style="font-size:12px;font-weight:800;color:#854d0e">⭐ МАТЧ ТУРА${motInRound.matchOfTheTourReason ? ` · ${e(motInRound.matchOfTheTourReason)}` : ''}</div>
+          <div style="font-weight:700;font-size:14.5px;color:var(--deep);margin-top:2px">${e(motInRound.homeName)} — ${e(motInRound.awayName)}${motInRound.status === 'done' || motInRound.status === 'live' ? ` (${motInRound.hg ?? 0}:${motInRound.ag ?? 0})` : ''}</div>
+          <div class="small muted">${e(mti.dateStr)}${mti.timeStr ? ' · ' + e(mti.timeStr) : ''}${motInRound.stadium ? ` · 🏟 ${e(motInRound.stadium)}` : ''}${motInRound.commentator?.label ? ` · 🎙️ ${e(motInRound.commentator.label)}` : ''}</div>
+        </div>
+        <a href="#/match/${e(motInRound.id)}" class="btn sm" style="white-space:nowrap">Открыть матч →</a>
+      </div>`;
+    })() : '';
+    return `<div class="row sp" style="margin-bottom:12px"><button class="btn alt sm" id="pv" ${i <= 0 ? 'disabled' : ''}>← Назад</button><b>${e(cur)}</b><button class="btn alt sm" id="nx" ${i >= rounds.length - 1 ? 'disabled' : ''}>Вперёд →</button></div>${adminRoundShiftBar}${motBanner}<div class="panel">${list.map(f => fxRow(f, isNationalComp || comp === 'friendly_match')).join('')}</div>`;
+  })() : `<div class="empty panel">${isNationalComp ? 'Товарищеские матчи сборной ещё не назначены.' : 'Расписание ещё не создано — администратор сделает это в разделе «Админка».'}</div>`}`;
 
   app.querySelectorAll('[data-fxv]').forEach(b => b.onclick = () => {
     FX_VIEW = b.dataset.fxv;
@@ -4842,13 +4927,17 @@ function drawMatch(app, id) {
     ? ` · <span class="tag" style="background:#fefce8;color:#854d0e;border-color:#fde047;font-weight:700">⚖️ ${e(tbHdr.shortLabel)}</span>`
     : '';
 
+  const isMot = !!(c?.isMatchOfTheTour || f.isMatchOfTheTour);
+  const motReason = c?.matchOfTheTourReason || f.matchOfTheTourReason || '';
+  const motCap = Number(c?.stadiumCapacity || f.stadiumCapacity || 0);
+
   app.innerHTML = `
   <div style="margin-bottom:12px;display:flex;align-items:center;gap:10px">
     <button id="btn-back" class="btn alt sm" type="button" style="cursor:pointer">← Назад</button>
     <span class="muted small">${e(c ? c.comp + (c.roundLabel ? ' · ' + c.roundLabel : '') : f.label)}</span>
   </div>
   <div class="score">
-  <div class="meta">${e(c ? c.comp + ', ' + c.roundLabel : f.label)}${(c && c.stadium) || f.stadium ? ` · <button type="button" data-open-stadium="${e(c?.stadiumId || f.stadiumId || f.home)}" title="Открыть паспорт стадиона" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:1px 7px;color:inherit;cursor:pointer;font-size:inherit">🏟 ${e((c && c.stadium) || f.stadium)}</button>` : ''}${f.neutralField ? ' · <span class="tag" style="background:#fef3c7;color:#92400e;border-color:#fde047;font-weight:700">Нейтральное поле</span>' : ''}${mfHdrHtml}${tbHdrHtml}</div>
+  <div class="meta">${isMot ? `<span class="tag mot" style="margin-right:6px;vertical-align:middle">⭐ МАТЧ ТУРА</span>` : ''}${e(c ? c.comp + ', ' + c.roundLabel : f.label)}${(c && c.stadium) || f.stadium ? ` · <button type="button" data-open-stadium="${e(c?.stadiumId || f.stadiumId || f.home)}" title="Открыть паспорт стадиона" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:1px 7px;color:inherit;cursor:pointer;font-size:inherit">🏟 ${e((c && c.stadium) || f.stadium)}</button>` : ''}${f.neutralField ? ' · <span class="tag" style="background:#fef3c7;color:#92400e;border-color:#fde047;font-weight:700">Нейтральное поле</span>' : ''}${mfHdrHtml}${tbHdrHtml}</div>
   <div class="meta" style="font-size:12.5px;color:var(--muted);margin-top:2px;display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap">
     <span>🎮 Игровое: <b>${fmtD(f.gameDate || f.date)} ${f.gameTime || f.time || ''}</b></span> · 
     <span>⏰ Реальное: <b>${fmtD(f.realDate || f.date)} ${f.realTime ? f.realTime + ' МСК' : ''}</b></span>
@@ -4869,7 +4958,7 @@ function drawMatch(app, id) {
   </div>
   <div class="meta" id="sub">${f.status === 'live' ? '<span class="live-dot"></span>Идёт матч' : f.status === 'done' ? (f.tech ? '<span class="tag" style="background:#fef2f2;color:#991b1b;border-color:#fca5a5;font-weight:700">🚫 Техническое поражение</span>' : 'Матч завершён') + (f.pen ? ` · ${(f.hg === f.ag) ? 'по пенальти' : 'серия пенальти'} ${f.pen.hg}:${f.pen.ag}` : '') : f.status === 'generating' || f.status === 'queued' ? 'Матч готовится…' : 'Матч ещё не начался'}</div>
   ${f.tech && f.note ? `<div style="margin-top:8px;font-size:13px;color:#991b1b;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:6px 12px;display:inline-block">${e(f.note)}</div>` : ''}
-  ${S.me?.role === 'admin' ? `<div style="margin-top:10px;display:flex;justify-content:center;gap:8px;flex-wrap:wrap">${f.status === 'scheduled' ? `<button id="btn_start_match" class="btn" type="button" style="cursor:pointer;font-weight:700">▶ Начать игру</button>` : ''}<button id="btn_tech_defeat_match" class="btn alt sm" type="button" style="cursor:pointer;color:#b91c1c;border-color:rgba(185,28,28,0.4);font-weight:700">🚫 Тех. поражение</button></div>` : ''}
+  ${S.me?.role === 'admin' ? `<div style="margin-top:10px;display:flex;justify-content:center;gap:8px;flex-wrap:wrap">${f.status === 'scheduled' ? `<button id="btn_start_match" class="btn" type="button" style="cursor:pointer;font-weight:700">▶ Начать игру</button>` : ''}${!isMot ? `<button id="btn_toggle_mot_match" class="btn alt sm" type="button" style="cursor:pointer;font-weight:700;background:rgba(254,252,232,0.92);color:#854d0e;border-color:#f59e0b">⭐ Сделать матчем тура</button>` : ''}<button id="btn_tech_defeat_match" class="btn alt sm" type="button" style="cursor:pointer;color:#b91c1c;border-color:rgba(185,28,28,0.4);font-weight:700">🚫 Тех. поражение</button></div>` : ''}
   ${c && c.weather ? `
   <div class="meta" style="margin-top:8px;padding:6px 12px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;display:inline-flex;align-items:center;gap:8px;color:#0369a1;font-size:13px">
     <span>${(c.weatherDetails && c.weatherDetails.icon) || '🌤️'}</span>
@@ -4877,6 +4966,16 @@ function drawMatch(app, id) {
     ${c.derby && c.derby !== 'нет' ? (c.derby.startsWith('Принципиальный матч (НЕ дерби)') ? ` · <span class="tag" style="margin-left:4px;background:#ede9fe;color:#5b21b6;border-color:#c4b5fd">${e(c.derby.replace('Принципиальный матч (НЕ дерби): ', '').split('.')[0])}</span>` : ` · <span class="tag derby" style="margin-left:4px">${e(c.derby.split('.')[0])}</span>`) : ''}
   </div>` : ''}
 </div>
+${isMot ? `
+<div class="mot-match-strip">
+  <div style="min-width:0">
+    <div style="font-size:12.5px;font-weight:800;color:#854d0e">⭐ ГЛАВНЫЙ МАТЧ ТУРА${motReason ? ` · ${e(motReason)}` : ''}</div>
+    <div class="small" style="color:#451a03;margin-top:2px">
+      Расширенный федеральный эфир и студийный разбор${motCap > 0 ? ` · Аншлаг (до ${motCap.toLocaleString('ru-RU')} зрит.)` : ''} · +2 бонус-очка в Лиге прогнозов за верный заход
+    </div>
+  </div>
+  ${S.me?.role === 'admin' ? `<button id="btn_toggle_mot_match" class="btn alt sm" type="button" style="white-space:nowrap;border-color:#d97706;color:#854d0e;font-weight:700">${f.matchOfTheTourManual === true ? '↺ Вернуть автовыбор тура' : '✕ Снять статус матча тура'}</button>` : ''}
+</div>` : ''}
 ${f.pen && Array.isArray(f.pen.kicks) && f.pen.kicks.length ? `
 <div class="panel" style="background:#fefce8;border-color:#fde047">
   <div class="row sp" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
@@ -4962,6 +5061,18 @@ ${motm && motmPlayer ? `
   if (bTechDefeat) {
     bTechDefeat.onclick = () => {
       window.openTechDefeatModal(f, () => pgMatch(app, id));
+    };
+  }
+  const bToggleMot = app.querySelector('#btn_toggle_mot_match');
+  if (bToggleMot) {
+    bToggleMot.onclick = async () => {
+      bToggleMot.disabled = true;
+      const mode = isMot ? (f.matchOfTheTourManual === true ? 'auto' : 'exclude') : 'pin';
+      const r = await act(
+        () => api('/admin/match-of-the-tour', { id: f.id, mode }),
+        () => mode === 'pin' ? 'Матч назначен главным матчем тура!' : mode === 'auto' ? 'Возвращён автовыбор матча тура' : 'Статус матча тура пересчитан для тура'
+      );
+      if (r) pgMatch(app, id); else bToggleMot.disabled = false;
     };
   }
   paintMatch();
@@ -14997,7 +15108,7 @@ async function pgAdmin(app) {
       <button class="btn alt sm" id="btn_move_round_time" title="Поставить указанное время сразу всем несыгранным матчам тура">🕒 Всем</button>
     </div>` : ''}
     <p class="muted small">Все матчи тура играются с подробными событиями, статистикой и мгновенным дублированием каждого события в Telegram-канал. Автозапуск по времени включается в «Настройках».</p></div>
-    <div class="panel">${list.length ? list.map(f => `<div class="row sp" style="padding:6px 0;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:260px">${fxRow(f)}</div><div class="row"><button class="btn alt sm" data-ed="${f.id}" title="Изменить дату и время этого матча">📅 Дата/время</button><button class="btn alt sm" data-edref="${f.id}" title="Изменить бригаду арбитров этого матча">⚖️ Судьи</button><button class="btn alt sm" data-norestr="${f.id}" title="${f.noRestrictions ? 'Вернуть стандартные ограничения на этот матч' : 'Снять все ограничения на этот матч (выезд, состав, лимит, дедлайн и др.)'}" style="${f.noRestrictions ? 'background:#ecfeff;color:#0e7490;border-color:#0891b2;font-weight:700' : ''}">${f.noRestrictions ? '🔓 Без огранич.' : '🔓 Снять огранич.'}</button><button class="btn alt sm" data-tech="${f.id}" title="Присудить техническое поражение команде (0:3 / 3:0)" style="color:#b91c1c;border-color:rgba(185,28,28,0.35)">🚫 ТП</button>${f.status === 'scheduled' ? `<button class="btn sm" data-run="${f.id}">Запуск</button><button class="btn alt sm" data-lu="${f.id}">Составы</button>` : ''}${['done', 'live', 'queued', 'generating'].includes(f.status) ? `<button class="btn alt sm" data-rs="${f.id}">Сбросить</button>` : ''}</div></div>`).join('') : '<div class="empty">Нет матчей. Создайте расписание сезона.</div>'}</div>`;
+    <div class="panel">${list.length ? list.map(f => `<div class="row sp" style="padding:6px 0;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:260px">${fxRow(f)}</div><div class="row"><button class="btn alt sm" data-mot="${f.id}" title="${f.isMatchOfTheTour ? (f.matchOfTheTourManual === true ? 'Сбросить ручное закрепление на автовыбор' : 'Выбран автоматически как Матч тура (нажмите, чтобы закрепить вручную)') : 'Назначить главным матчем этого тура'}" style="${f.isMatchOfTheTour ? 'background:#fefce8;color:#854d0e;border-color:#f59e0b;font-weight:700' : ''}">${f.isMatchOfTheTour ? (f.matchOfTheTourManual === true ? '⭐ Матч тура (ручн.)' : '⭐ Матч тура (авто)') : '☆ Матч тура'}</button><button class="btn alt sm" data-ed="${f.id}" title="Изменить дату и время этого матча">📅 Дата/время</button><button class="btn alt sm" data-edref="${f.id}" title="Изменить бригаду арбитров этого матча">⚖️ Судьи</button><button class="btn alt sm" data-norestr="${f.id}" title="${f.noRestrictions ? 'Вернуть стандартные ограничения на этот матч' : 'Снять все ограничения на этот матч (выезд, состав, лимит, дедлайн и др.)'}" style="${f.noRestrictions ? 'background:#ecfeff;color:#0e7490;border-color:#0891b2;font-weight:700' : ''}">${f.noRestrictions ? '🔓 Без огранич.' : '🔓 Снять огранич.'}</button><button class="btn alt sm" data-tech="${f.id}" title="Присудить техническое поражение команде (0:3 / 3:0)" style="color:#b91c1c;border-color:rgba(185,28,28,0.35)">🚫 ТП</button>${f.status === 'scheduled' ? `<button class="btn sm" data-run="${f.id}">Запуск</button><button class="btn alt sm" data-lu="${f.id}">Составы</button>` : ''}${['done', 'live', 'queued', 'generating'].includes(f.status) ? `<button class="btn alt sm" data-rs="${f.id}">Сбросить</button>` : ''}</div></div>`).join('') : '<div class="empty">Нет матчей. Создайте расписание сезона.</div>'}</div>`;
 
     ab.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { AF.comp = b.dataset.c; AF.round = ''; re(); });
     const rsel = $('#rsel');
@@ -15349,6 +15460,16 @@ async function pgAdmin(app) {
     });
     ab.querySelectorAll('[data-tech]').forEach(b => b.onclick = () => {
       window.openTechDefeatModal(b.dataset.tech, () => re());
+    });
+    ab.querySelectorAll('[data-mot]').forEach(b => b.onclick = async () => {
+      const fxObj = list.find(x => x.id === b.dataset.mot);
+      if (!fxObj) return;
+      const mode = fxObj.matchOfTheTourManual === true ? 'auto' : 'pin';
+      const r = await act(
+        () => api('/admin/match-of-the-tour', { id: fxObj.id, mode }),
+        () => mode === 'pin' ? 'Матч закреплён как «Матч тура»' : 'Включён автовыбор «Матча тура»'
+      );
+      if (r) re();
     });
   }
   else if (AT === 'draw') {

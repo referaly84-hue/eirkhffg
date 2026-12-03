@@ -488,6 +488,7 @@ export interface MatchAssignmentHints {
   derby?: boolean;
   rivalry?: boolean;
   finalMatch?: boolean;
+  isMatchOfTheTour?: boolean;
   homeName?: string;
   awayName?: string;
   homePos?: number | null;
@@ -550,7 +551,8 @@ export function resolveMatchCommentatorBooth(
   const h = stableHash(seedStr);
 
   const isTopLeague = comp === "rpl" || comp === "fnl";
-  const isMainMarquee = isBigStage || bothTop6 || (oneTop4OtherTop8 && marqueeNames) || (isTopLeague && marqueeNames);
+  const isMot = !!opts?.isMatchOfTheTour;
+  const isMainMarquee = isBigStage || isMot || bothTop6 || (oneTop4OtherTop8 && marqueeNames) || (isTopLeague && marqueeNames);
   const isTopTier = isMainMarquee || oneTop4OtherTop8 || strongPowers || (isTopLeague && oneBigClub && ((h % 100) < 35));
 
   const bothLowerHalf = hPos !== null && aPos !== null && hPos >= 9 && aPos >= 9;
@@ -562,8 +564,8 @@ export function resolveMatchCommentatorBooth(
   let assignmentReason = "Назначение по сетке тура";
   if (isMainMarquee) {
     // Главное внимание — четвёрка Нагучев, Трушечкин, Генич, Шнякин (плюс Черданцев на части афиш)
-    leadPoolIds = (h % 10) < 8 ? BIG_FOUR_IDS : TOP_TIER_IDS;
-    assignmentReason = "Главная вывеска / верхний ярус";
+    leadPoolIds = (isMot || (h % 10) < 8) ? BIG_FOUR_IDS : TOP_TIER_IDS;
+    assignmentReason = isMot ? "Матч тура — главная комментаторская пара" : "Главная вывеска / верхний ярус";
   } else if (isTopTier) {
     leadPoolIds = TOP_TIER_IDS;
     assignmentReason = "Матч верхнего яруса";
@@ -1015,6 +1017,9 @@ export function buildMatchFacts(
     compId: string | null;
     isDerby: boolean;
     isRivalry: boolean;
+    isMatchOfTheTour?: boolean;
+    matchOfTheTourReason?: string;
+    stadiumCapacity?: number | null;
   }
 ): string[] {
   const facts: string[] = [];
@@ -1022,6 +1027,13 @@ export function buildMatchFacts(
   const hName = ctx?.sides?.home?.name || "Хозяева";
   const aName = ctx?.sides?.away?.name || "Гости";
   const agMap = Object.values(aggPlayers() || {});
+
+  if (helpers.isMatchOfTheTour || ctx?.isMatchOfTheTour) {
+    const motReason = helpers.matchOfTheTourReason || ctx?.matchOfTheTourReason || "центральная афиша тура";
+    const cap = Number(helpers.stadiumCapacity || ctx?.stadiumCapacity || 0);
+    const capTxt = cap > 0 ? ` на стадионе вместимостью ${cap.toLocaleString("ru-RU")} зрителей (ожидается аншлаг)` : "";
+    facts.push(`⭐ Главный матч тура (${motReason})${capTxt}.`);
+  }
 
   if (ctx?.tableStandings?.home && ctx?.tableStandings?.away) {
     const trimStanding = (raw: string) => {
@@ -1310,6 +1322,11 @@ export function buildCommentatorPromptBlock(ctx: any, mode: "full" | "light" = "
   lines.push(
     `• События на поле должны течь естественно: борьба за подбор, перевод с фланга на фланг, высокий прессинг, ошибки при приёме под давлением, мелкие остановки игры. Избегай искусственных фраз вроде «Матч подзавис» или «Наш со-комментатор уверен...».`
   );
+  if (ctx?.isMatchOfTheTour) {
+    lines.push(
+      `• ОСОБЫЙ МАСШТАБ «МАТЧ ТУРА» (${ctx?.matchOfTheTourReason || "центральная афиша тура"}): это главный федеральный показ тура! Подчёркивайте переполненные трибуны и шум стадиона, турнирную цену каждой дуэли, тактические перестроения штабов и живой диалог пары комментаторов от предматчевого разогрева до финального свистка.`
+    );
+  }
 
   lines.push(``);
   lines.push(`В. РЕАЛИСТИЧНОСТЬ ФОЛОВ, ЖЁЛТЫХ И КРАСНЫХ КАРТОЧЕК (${disc.tier.toUpperCase()}):`);

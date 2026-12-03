@@ -13176,9 +13176,12 @@ function agg() {
   return aggCache;
 }
 var _natStatsMemo: { key: string; map: Map<string, any> } | null = null;
+var _motRoundMemo: { key: string; at: number; map: Map<string, { winnerId: string | null; reasonById: Map<string, string> }> } | null = null;
 var invalidateAgg = () => {
   aggCache = null;
   _natStatsMemo = null;
+  _motRoundMemo = null;
+  _commStandingsMemo = null;
 };
 function getEnvGeminiKeys() {
   const raw = [];
@@ -16332,10 +16335,13 @@ async function buildCtx(f) {
   };
   const isDerbyBool = !!(dv && !dv.principled);
   const isRivalryBool = !!(dv && dv.principled);
+  const motInfo = getMatchOfTheTourInfo(f);
+  const ctxStadiumRec = resolveFixtureStadiumId(f) ? findStadiumById(resolveFixtureStadiumId(f)) : null;
   const booth = resolveMatchCommentatorBooth(f, {
     derby: isDerbyBool,
     rivalry: isRivalryBool,
     finalMatch: isFinal,
+    isMatchOfTheTour: motInfo.isMatchOfTheTour,
     homeName: hDispName,
     awayName: aDispName,
     homePos: ctxHomePos,
@@ -16347,6 +16353,9 @@ async function buildCtx(f) {
   ctx.isDerby = isDerbyBool;
   ctx.isRivalry = isRivalryBool;
   ctx.isFinal = isFinal;
+  ctx.isMatchOfTheTour = motInfo.isMatchOfTheTour;
+  ctx.matchOfTheTourReason = motInfo.reason;
+  ctx.stadiumCapacity = ctxStadiumRec?.capacity || null;
   ctx.commentatorBooth = booth;
   ctx.commentator = pubCommentatorBooth(booth);
   ctx.disciplinaryProfile = buildDisciplinaryProfile(ctx, isDerbyBool, isRivalryBool, isFinal);
@@ -16359,7 +16368,10 @@ async function buildCtx(f) {
     date: f.date,
     compId: ctx.compId,
     isDerby: isDerbyBool,
-    isRivalry: isRivalryBool
+    isRivalry: isRivalryBool,
+    isMatchOfTheTour: motInfo.isMatchOfTheTour,
+    matchOfTheTourReason: motInfo.reason,
+    stadiumCapacity: ctx.stadiumCapacity
   });
   await enrichAiClubsLineupsAndTactics(ctx, f);
   return ctx;
@@ -16548,8 +16560,16 @@ function buildUser(ctx, a, b, st, issues, mode = "full", partInfo?: { partNum: n
   \u0420\u0435\u0437\u0435\u0440\u0432\u043D\u044B\u0439 \u0430\u0440\u0431\u0438\u0442\u0440: ${rc.fourth}.${varLine}`;
     return s;
   };
-  let u = `\u2550\u2550\u2550 \u041C\u0410\u0422\u0427: ${H}${ctx.sides.home?.leagueName ? ` [${ctx.sides.home.leagueName}]` : ""} \u2014 ${A}${ctx.sides.away?.leagueName ? ` [${ctx.sides.away.leagueName}]` : ""} | ${ctx.comp}, ${ctx.roundLabel} | ${ctx.date} ${ctx.time} | \u0421\u0442\u0430\u0434\u0438\u043E\u043D: ${ctx.stadium}${ctx.neutralField ? " [\u041D\u0415\u0419\u0422\u0420\u0410\u041B\u042C\u041D\u041E\u0415 \u041F\u041E\u041B\u0415 \u2014 \u0424\u0418\u041D\u0410\u041B]" : ""} \u2550\u2550\u2550
+  let u = `\u2550\u2550\u2550 \u041C\u0410\u0422\u0427: ${H}${ctx.sides.home?.leagueName ? ` [${ctx.sides.home.leagueName}]` : ""} \u2014 ${A}${ctx.sides.away?.leagueName ? ` [${ctx.sides.away.leagueName}]` : ""} | ${ctx.comp}, ${ctx.roundLabel} | ${ctx.date} ${ctx.time} | \u0421\u0442\u0430\u0434\u0438\u043E\u043D: ${ctx.stadium}${ctx.stadiumCapacity ? ` (вмест. ${Number(ctx.stadiumCapacity).toLocaleString("ru-RU")})` : ""}${ctx.neutralField ? " [\u041D\u0415\u0419\u0422\u0420\u0410\u041B\u042C\u041D\u041E\u0415 \u041F\u041E\u041B\u0415 \u2014 \u0424\u0418\u041D\u0410\u041B]" : ""}${ctx.isMatchOfTheTour ? ` | ⭐ ГЛАВНЫЙ МАТЧ ТУРА (${ctx.matchOfTheTourReason || "Центральная афиша"})` : ""} \u2550\u2550\u2550
 `;
+  if (ctx.isMatchOfTheTour && mode !== "light") {
+    u += `═══ ⭐ СТАТУС «МАТЧ ТУРА» — РАСШИРЕННОЕ ТВ-ОСВЕЩЕНИЕ И МАКСИМУМ ВНИМАНИЯ (КАК В РЕАЛЬНОСТИ) ═══
+- ПОВОД АФИШИ: ${ctx.matchOfTheTourReason || "Центральный матч тура"}. На эту встречу обращено главное внимание всей лиги, болельщиков и федерального ТВ.
+- АТМОСФЕРА И ТРИБУНЫ: ${ctx.stadiumCapacity ? `Арена «${ctx.stadium}» (вместимость ${Number(ctx.stadiumCapacity).toLocaleString("ru-RU")}) заполнена почти под завязку — аншлаг, плотный шумовой фон, баннеры и высокий градус с первых секунд разминки.` : `Аншлаг на трибунах, праздничный перформанс болельщиков и максимальное напряжение с первых минут.`}
+- КАК ВЕСТИ ЭФИР: В прематче (раздел 0) сделай яркую, объёмную студийную подводку перед выходом команд (трибуны, турнирные расклады, дуэль лидеров и тренеров). По ходу игры держи высокий драматургический нерв, чаще передавай реакцию переполненного стадиона (crowd) и тактические нюансы в перекличке комментаторов, а в перерыве и после финального свистка дай максимально содержательные, живые интервью!
+
+`;
+  }
   if (ctx.neutralField) {
     u += `\u0424\u0410\u041A\u0422\u041E\u0420 \u041D\u0415\u0419\u0422\u0420\u0410\u041B\u042C\u041D\u041E\u0413\u041E \u041F\u041E\u041B\u042F: \u041C\u0430\u0442\u0447 \u043F\u0440\u043E\u0432\u043E\u0434\u0438\u0442\u0441\u044F \u043D\u0430 \u043D\u0435\u0439\u0442\u0440\u0430\u043B\u044C\u043D\u043E\u043C \u0441\u0442\u0430\u0434\u0438\u043E\u043D\u0435! \u041F\u0440\u0435\u0438\u043C\u0443\u0449\u0435\u0441\u0442\u0432\u0430 \u0434\u043E\u043C\u0430\u0448\u043D\u0435\u0433\u043E \u043F\u043E\u043B\u044F \u043D\u0435\u0442 \u043D\u0438 \u0443 \u043E\u0434\u043D\u043E\u0439 \u0438\u0437 \u043A\u043E\u043C\u0430\u043D\u0434. \u041F\u043E\u0434\u0434\u0435\u0440\u0436\u043A\u0430 \u0442\u0440\u0438\u0431\u0443\u043D \u0440\u0430\u0437\u0434\u0435\u043B\u0435\u043D\u0430 \u043F\u043E\u0440\u043E\u0432\u043D\u0443.
 
@@ -20657,7 +20677,9 @@ function startLive(id) {
   let lastLiveSaveAt = Date.now();
   live[id] ||= { clients: /* @__PURE__ */ new Set() };
   if (f.pos === 0) {
-    tgComp(f?.comp || "rpl", `🏟 <b>${esc(sideDisplayName(f, "home"))} — ${esc(sideDisplayName(f, "away"))}</b>
+    const motStart = getMatchOfTheTourInfo(f);
+    const motStartLine = motStart.isMatchOfTheTour ? `⭐ <b>МАТЧ ТУРА${motStart.reason ? ` · ${esc(motStart.reason)}` : ""}</b>\n` : "";
+    tgComp(f?.comp || "rpl", `${motStartLine}🏟 <b>${esc(sideDisplayName(f, "home"))} — ${esc(sideDisplayName(f, "away"))}</b>
 ${esc(compName(f))}, ${esc(roundLabel(f))}
 Трансляция началась${db.settings.siteUrl ? `: ${esc(db.settings.siteUrl)}/#/match/${id}` : ""}`, { ruleKey: "liveMatchEvents", kind: "match_start" });
     if (tgSendMatchInterviews(f, m, "preMatch")) {
@@ -21003,7 +21025,9 @@ async function finish(id) {
       lightHighlights = "\n" + keyEvs.map((ev: any) => `${TGI[ev.type] || "•"} ${ev.min}' ${esc(ev.text || ev.players?.[0] || "")}`).join("\n");
     }
   }
-  tgComp(f?.comp || "rpl", `🏁 <b>Итог: ${esc(HName)} ${f.hg}:${f.ag} ${esc(AName)}</b>${f.pen ? ` (пен. ${f.pen.hg}:${f.pen.ag})` : ""}
+  const motEnd = getMatchOfTheTourInfo(f);
+  const motEndLine = motEnd.isMatchOfTheTour ? `⭐ <b>МАТЧ ТУРА${motEnd.reason ? ` · ${esc(motEnd.reason)}` : ""}</b>\n` : "";
+  tgComp(f?.comp || "rpl", `${motEndLine}🏁 <b>Итог: ${esc(HName)} ${f.hg}:${f.ag} ${esc(AName)}</b>${f.pen ? ` (пен. ${f.pen.hg}:${f.pen.ag})` : ""}
 Владение ${st.poss[0]}–${st.poss[1]}, удары ${st.teams.home.sh}–${st.teams.away.sh}, xG ${st.teams.home.xg}–${st.teams.away.xg}${lightHighlights}${db.settings.siteUrl ? `
 ${esc(db.settings.siteUrl)}/#/match/${id}` : ""}`, { ruleKey: "liveMatchEvents", kind: "match_final" });
   if (tgSendMatchInterviews(f, m, "postMatch")) {
@@ -21580,10 +21604,12 @@ function tgEvent(f, e) {
   } else {
     title = `${icon} <b>${hName} ${score} ${aName}</b> \xB7 <b>${minute}</b>`;
   }
+  const isMotKey = getMatchOfTheTourInfo(f).isMatchOfTheTour && ["goal", "own_goal", "penalty", "red", "second_yellow", "kickoff", "halftime", "fulltime"].includes(e.type);
+  const motEvTag = isMotKey ? "⭐ <i>Матч тура</i>\n" : "";
   const personTag = e.person ? `\n👔 <b>${esc(e.person)}</b> (${e.role === "head" ? "главный тренер" : "тренерский штаб"})` : "";
   const benchTag = e.benchCard ? `\n💺 <i>Со скамейки запасных</i>` : "";
   const body = `${personTag}${benchTag}${text ? `\n${text}` : ""}`;
-  tgComp(f?.comp || "rpl", body ? `${title}${body}` : title, { ruleKey: "liveMatchEvents", kind: "liveMatchEvents" });
+  tgComp(f?.comp || "rpl", `${motEvTag}${body ? `${title}${body}` : title}`, { ruleKey: "liveMatchEvents", kind: "liveMatchEvents" });
 }
 function buildMatchInterviewTgMessages(f: any, m: any, stage: "preMatch" | "halftime" | "postMatch"): string[] {
   if (!f || !m) return [];
@@ -23695,6 +23721,33 @@ function ensureDualTimes(targetSeason, force = false) {
     sortedBlocks.forEach((block, blockIndex) => {
       const realDayDate = addDays(baseRealStart, blockIndex);
       const randomTimes = buildTimesForBlock(block, blockIndex);
+      let motFi = -1;
+      if (block.fixtures.length >= 2) {
+        motFi = block.fixtures.findIndex((fxItem: any) => getMatchOfTheTourInfo(fxItem).isMatchOfTheTour);
+      }
+      if (motFi >= 0 && randomTimes.length >= 2) {
+        // Ставим «Матч тура» на прайм-тайм (вечерний слот ~19:00–20:30, не в ночной слот 00:30–02:00)
+        const toMin = (hhmm: string) => {
+          const [h, m] = String(hhmm || "14:00").split(":").map(Number);
+          return (Number.isFinite(h) ? h : 14) * 60 + (Number.isFinite(m) ? m : 0);
+        };
+        let bestIdx = motFi;
+        let bestDist = Infinity;
+        randomTimes.forEach((tm, idx) => {
+          const min = toMin(tm);
+          if (min < 12 * 60) return;
+          const dist = Math.abs(min - (19 * 60 + 30));
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = idx;
+          }
+        });
+        if (bestIdx !== motFi) {
+          const tmp = randomTimes[motFi];
+          randomTimes[motFi] = randomTimes[bestIdx];
+          randomTimes[bestIdx] = tmp;
+        }
+      }
       block.fixtures.forEach((f, fi) => {
         if (f.realDate !== realDayDate) changed = true;
         f.realDate = realDayDate;
@@ -24731,6 +24784,175 @@ function getCachedCommentatorLookups() {
   _commStandingsMemo = { key, at: now, posByComp, powByTeam };
   return _commStandingsMemo;
 }
+function isMatchOfTheTourEligibleComp(f: any): boolean {
+  if (!f || f.status === "cancelled") return false;
+  const c = String(f.comp || "").toLowerCase();
+  if (!c || c === "friendly_match" || c === "friendly" || c === "national" || c === "national_u21" || isIntraSquad(f)) return false;
+  return true;
+}
+function getMatchTourGroupKey(f: any): string {
+  if (!f) return "";
+  const season = String(f.season || S());
+  const comp = String(f.comp || "rpl").toLowerCase();
+  const cupPath = comp === "cup" ? String(f.cupPath || (Number(f.round) <= 6 ? "rpl_group" : "regions_qual")) : "";
+  const rPart = f.round != null && f.round !== "" ? `r:${f.round}` : `l:${roundLabel(f)}`;
+  return `${season}|${comp}|${cupPath}|${rPart}`;
+}
+function scoreMatchForTourSpotlight(f: any, posByComp: Record<string, Record<string, number>>, powByTeam: Record<string, number>) {
+  const comp = String(f.comp || "rpl").toLowerCase();
+  const dv = db.derbies?.find((d: any) => (d.a === f.home && d.b === f.away) || (d.a === f.away && d.b === f.home));
+  const isDerby = !!(dv && !dv.principled);
+  const isRivalry = !!(dv && dv.principled);
+  const isFin = isFinalMatch(f);
+  const hComp = compOf(comp)?.type === "league" ? comp : (team(f.home)?.comp || comp);
+  const aComp = compOf(comp)?.type === "league" ? comp : (team(f.away)?.comp || comp);
+  const hPos = posByComp[hComp]?.[f.home] ?? null;
+  const aPos = posByComp[aComp]?.[f.away] ?? null;
+  const hPow = powByTeam[f.home] ?? getTeamPowerScore(f.home);
+  const aPow = powByTeam[f.away] ?? getTeamPowerScore(f.away);
+  const avgPow = (hPow + aPow) / 2;
+
+  let score = avgPow * 0.9 + Math.max(0, 22 - Math.abs(hPow - aPow) * 1.4);
+  let reason = avgPow >= 74 || comp === "rpl" ? "Центральная вывеска тура" : "Главный матч тура";
+  let priorityTag = 0;
+
+  if (isFin || comp === "supercup") {
+    score += 120;
+    reason = comp === "supercup" ? "Битва за Суперкубок" : "Финал турнира";
+    priorityTag = 5;
+  } else if (comp === "cup" && ["rpl_playoff_qf", "rpl_playoff_sf", "regions_qf", "regions_sf", "regions_final", "superfinal"].includes(String(f.cupStage || ""))) {
+    score += 95;
+    reason = "Решающий кубковый матч";
+    priorityTag = 4;
+  }
+
+  if (isDerby) {
+    score += 110;
+    const shortDv = String(dv?.name || "").split(".")[0].trim();
+    reason = shortDv || "Главное дерби тура";
+    priorityTag = Math.max(priorityTag, 5);
+  } else if (isRivalry) {
+    score += 75;
+    const shortDv = String(dv?.name || "").split(".")[0].trim();
+    reason = shortDv || "Принципиальное противостояние";
+    priorityTag = Math.max(priorityTag, 4);
+  }
+
+  if (hPos !== null && aPos !== null) {
+    if (hPos <= 3 && aPos <= 3) {
+      score += 105;
+      if (priorityTag < 5) reason = `Битва лидеров: ${hPos}-е vs ${aPos}-е место`;
+      priorityTag = Math.max(priorityTag, 4);
+    } else if (hPos <= 5 && aPos <= 5) {
+      score += 78;
+      if (priorityTag < 4) reason = `Дуэль претендентов (${hPos}-е vs ${aPos}-е место)`;
+      priorityTag = Math.max(priorityTag, 3);
+    } else if ((hPos <= 4 && aPos <= 8) || (aPos <= 4 && hPos <= 8)) {
+      score += 52;
+      if (priorityTag < 3) reason = "Борьба за верхнюю часть таблицы";
+      priorityTag = Math.max(priorityTag, 2);
+    } else if (hPos >= 13 && aPos >= 13 && comp === "rpl") {
+      score += 42;
+      if (priorityTag < 2) reason = "Матч за выживание в РПЛ";
+      priorityTag = Math.max(priorityTag, 2);
+    }
+  }
+
+  const marqueeRe = /(зенит|спартак|цска|динамо\s*москв|\bдинамо\b(?!.*махачкал)|локомотив|краснодар|рубин|ростов)/i;
+  if (marqueeRe.test(sideDisplayName(f, "home")) && marqueeRe.test(sideDisplayName(f, "away"))) {
+    score += 24;
+  }
+
+  const stId = resolveFixtureStadiumId(f);
+  const stRec = stId ? findStadiumById(stId) : null;
+  if (stRec?.capacity) {
+    score += Math.min(18, Math.round(stRec.capacity / 3500));
+  }
+
+  const tieHash = (hashCommentSeed(String(f.id || "")) % 997) / 10000;
+  return { score: score + tieHash, reason };
+}
+function getMatchOfTheTourMap(): Map<string, { winnerId: string | null; reasonById: Map<string, string> }> {
+  const season = S();
+  const allFx = (db?.fixtures || []) as any[];
+  const doneCount = allFx.filter((x) => x.status === "done").length;
+  const manualSig = allFx
+    .filter((x) => typeof x?.matchOfTheTour === "boolean")
+    .map((x) => `${x.id}:${x.matchOfTheTour ? 1 : 0}`)
+    .join(",");
+  const key = `${season}:${allFx.length}:${doneCount}:${manualSig}`;
+  const now = Date.now();
+  if (_motRoundMemo && _motRoundMemo.key === key && now - _motRoundMemo.at < 8000) {
+    return _motRoundMemo.map;
+  }
+
+  const { posByComp, powByTeam } = getCachedCommentatorLookups();
+  const grouped = new Map<string, any[]>();
+  for (const f of allFx) {
+    if (!isMatchOfTheTourEligibleComp(f)) continue;
+    const gk = getMatchTourGroupKey(f);
+    if (!gk) continue;
+    let arr = grouped.get(gk);
+    if (!arr) {
+      arr = [];
+      grouped.set(gk, arr);
+    }
+    arr.push(f);
+  }
+
+  const map = new Map<string, { winnerId: string | null; reasonById: Map<string, string> }>();
+  for (const [gk, list] of grouped.entries()) {
+    const reasonById = new Map<string, string>();
+    if (!list.length) {
+      map.set(gk, { winnerId: null, reasonById });
+      continue;
+    }
+    const isSingleStageShowpiece = list.length === 1 && (isFinalMatch(list[0]) || list[0].comp === "supercup");
+    if (list.length < 2 && !isSingleStageShowpiece) {
+      map.set(gk, { winnerId: null, reasonById });
+      continue;
+    }
+    const scored = list.map((f) => {
+      const s = scoreMatchForTourSpotlight(f, posByComp, powByTeam);
+      reasonById.set(f.id, s.reason);
+      return { f, ...s };
+    });
+    const pinned = scored.filter((x) => x.f.matchOfTheTour === true);
+    let winner: (typeof scored)[number] | null = null;
+    if (pinned.length) {
+      pinned.sort((a, b) => b.score - a.score);
+      winner = pinned[0];
+    } else {
+      const pool = scored.filter((x) => x.f.matchOfTheTour !== false);
+      if (pool.length) {
+        pool.sort((a, b) => b.score - a.score);
+        winner = pool[0];
+      }
+    }
+    map.set(gk, { winnerId: winner ? winner.f.id : null, reasonById });
+  }
+
+  _motRoundMemo = { key, at: now, map };
+  return map;
+}
+function getMatchOfTheTourInfo(f: any): { isMatchOfTheTour: boolean; reason: string; manual: boolean | null } {
+  if (!f || !isMatchOfTheTourEligibleComp(f)) {
+    return { isMatchOfTheTour: false, reason: "", manual: null };
+  }
+  const gk = getMatchTourGroupKey(f);
+  const entry = getMatchOfTheTourMap().get(gk);
+  const manual = typeof f.matchOfTheTour === "boolean" ? f.matchOfTheTour : null;
+  if (!entry || !entry.winnerId) {
+    return { isMatchOfTheTour: false, reason: "", manual };
+  }
+  const isWinner = entry.winnerId === f.id;
+  const baseReason = entry.reasonById.get(f.id) || "Главный матч тура";
+  return {
+    isMatchOfTheTour: isWinner,
+    reason: isWinner ? (manual === true ? `${baseReason} (выбор редакции)` : baseReason) : "",
+    manual
+  };
+}
 function buildCommentatorHintsForFixture(f: any, finalMatchFlag?: boolean) {
   const { posByComp, powByTeam } = getCachedCommentatorLookups();
   const comp = f?.comp || "rpl";
@@ -24740,10 +24962,12 @@ function buildCommentatorHintsForFixture(f: any, finalMatchFlag?: boolean) {
   const awayPos = posByComp[aComp]?.[f?.away] ?? null;
   const derby = !!db.derbies.find((d) => !d.principled && (d.a === f.home && d.b === f.away || d.a === f.away && d.b === f.home));
   const rivalry = !!db.derbies.find((d) => d.principled && (d.a === f.home && d.b === f.away || d.a === f.away && d.b === f.home));
+  const motInfo = getMatchOfTheTourInfo(f);
   return {
     derby,
     rivalry,
     finalMatch: finalMatchFlag ?? isFinalMatch(f),
+    isMatchOfTheTour: motInfo.isMatchOfTheTour,
     homeName: sideDisplayName(f, "home"),
     awayName: sideDisplayName(f, "away"),
     homePos,
@@ -24804,7 +25028,10 @@ var pubFx = (f, compact = false) => {
     stadium = stadium || (f.home ? team(f.home)?.stadium : null);
     city = city || (f.home ? team(f.home)?.city : null);
   }
+  const resolvedStId = resolveFixtureStadiumId(f);
+  const resolvedStRec = resolvedStId ? findStadiumById(resolvedStId) : null;
   const lockInfo = getFixtureLineupLockInfo(f);
+  const motInfo = getMatchOfTheTourInfo(f);
   const base: any = {
     id: f.id,
     tech: f.tech || null,
@@ -24848,6 +25075,9 @@ var pubFx = (f, compact = false) => {
     full: f.status === "live" || f.status === "done" ? !!f.st || f.status === "live" : fullSim(f),
     derby: !!db.derbies.find((d) => !d.principled && (d.a === f.home && d.b === f.away || d.a === f.away && d.b === f.home)),
     rivalry: !!db.derbies.find((d) => d.principled && (d.a === f.home && d.b === f.away || d.a === f.away && d.b === f.home)),
+    isMatchOfTheTour: motInfo.isMatchOfTheTour,
+    matchOfTheTourReason: motInfo.isMatchOfTheTour ? motInfo.reason : null,
+    matchOfTheTourManual: motInfo.manual,
     supportsVar: fixtureSupportsVar(f),
     refereeScope: getFixtureRefereeScope(f),
     refereeId: (isRefereeManagedComp(f) || f.manualReferees || f.refereeId || f.refereeName) ? f.refereeId || null : null,
@@ -24858,7 +25088,8 @@ var pubFx = (f, compact = false) => {
     avarReferee: (fixtureSupportsVar(f) || f.manualReferees) && (isRefereeManagedComp(f) || f.manualReferees || f.refereeId || f.refereeName) ? f.avarReferee || null : null,
     manualReferees: !!f.manualReferees,
     stadium,
-    stadiumId: resolveFixtureStadiumId(f),
+    stadiumId: resolvedStId,
+    stadiumCapacity: resolvedStRec?.capacity || null,
     city,
     neutralField,
     weather: f.weather || null,
@@ -25464,15 +25695,22 @@ app.get("/api/match/:id", async (req, res) => {
       const matchTime = f.gameTime || f.time || "17:00";
       const hasRich = isValidRichWeather(f.weatherDetails);
       const fallbackW = hasRich ? null : calculateMatchWeather(matchCity, matchDate, matchTime);
+      const stIdCtx = resolveFixtureStadiumId(f);
+      const stRecCtx = stIdCtx ? findStadiumById(stIdCtx) : null;
+      const motCtx = getMatchOfTheTourInfo(f);
       out.ctx = {
         comp: m.ctx.comp,
         roundLabel: m.ctx.roundLabel,
         stadium: m.ctx.stadium,
-        stadiumId: resolveFixtureStadiumId(f),
+        stadiumId: stIdCtx,
+        stadiumCapacity: stRecCtx?.capacity || m.ctx.stadiumCapacity || null,
+        stadiumSurface: stRecCtx?.surface || null,
         weather: (hasRich ? f.weather : fallbackW?.text) || m.ctx.weather || f.weather,
         weatherDetails: hasRich ? f.weatherDetails : fallbackW,
         derby: m.ctx.derby,
         motiv: m.ctx.motiv,
+        isMatchOfTheTour: motCtx.isMatchOfTheTour,
+        matchOfTheTourReason: motCtx.isMatchOfTheTour ? motCtx.reason : null,
         subRules: m.ctx.subRules || resolveMatchSubRules(f),
         matchFormat: m.ctx.matchFormat || resolveMatchFormat(f),
         tieBreakerRule: m.ctx.tieBreakerRule || resolveMatchTieBreakerRule(f),
@@ -25497,15 +25735,22 @@ app.get("/api/match/:id", async (req, res) => {
     const matchTime = f.gameTime || f.time || "17:00";
     const hasRich = !!(f.weather && isValidRichWeather(f.weatherDetails));
     const w = hasRich ? { text: f.weather, short: f.weatherShort, ...f.weatherDetails } : calculateMatchWeather(matchCity, matchDate, matchTime);
+    const stIdCtx = resolveFixtureStadiumId(f);
+    const stRecCtx = stIdCtx ? findStadiumById(stIdCtx) : null;
+    const motCtx = getMatchOfTheTourInfo(f);
     out.ctx = {
       comp: compName(f),
       roundLabel: roundLabel(f),
       stadium: f.stadium ? (f.city && !String(f.stadium).includes(f.city) ? `${f.stadium}, ${f.city}` : f.stadium) : ((H?.stadium ? H.stadium + ", " : "") + (H?.city || "")),
-      stadiumId: resolveFixtureStadiumId(f),
+      stadiumId: stIdCtx,
+      stadiumCapacity: stRecCtx?.capacity || null,
+      stadiumSurface: stRecCtx?.surface || null,
       weather: hasRich ? f.weather : w.text,
       weatherDetails: hasRich ? f.weatherDetails : w,
       derby: dv ? dv.principled ? `\u041F\u0440\u0438\u043D\u0446\u0438\u043F\u0438\u0430\u043B\u044C\u043D\u044B\u0439 \u043C\u0430\u0442\u0447 (\u041D\u0415 \u0434\u0435\u0440\u0431\u0438): ${dv.name}. ${dv.note}` : `${dv.name}. ${dv.note}` : "\u043D\u0435\u0442",
       motiv: { home: motivText(f.home, f, HName), away: motivText(f.away, f, AName) },
+      isMatchOfTheTour: motCtx.isMatchOfTheTour,
+      matchOfTheTourReason: motCtx.isMatchOfTheTour ? motCtx.reason : null,
       subRules: resolveMatchSubRules(f),
       matchFormat: resolveMatchFormat(f),
       tieBreakerRule: resolveMatchTieBreakerRule(f),
@@ -32885,6 +33130,43 @@ app.post("/api/admin/fixture", admin, (req, res) => {
   if (realSchedChanged) setTimeout(runAutoStartTick, 50);
   res.json({ ok: 1, fixture: pubFx(f) });
 });
+app.post("/api/admin/match-of-the-tour", admin, (req, res) => {
+  const id = String(req.body?.id || "").trim();
+  const f = fx(id);
+  if (!f) return fail(res, "Матч не найден");
+  if (!isMatchOfTheTourEligibleComp(f)) {
+    return fail(res, "Для этого типа матча выбор «Матча тура» недоступен");
+  }
+  const modeRaw = req.body?.mode != null ? String(req.body.mode).trim().toLowerCase() : "";
+  let nextVal: boolean | null = null;
+  if (modeRaw === "pin" || req.body?.matchOfTheTour === true) nextVal = true;
+  else if (modeRaw === "exclude" || req.body?.matchOfTheTour === false) nextVal = false;
+  else nextVal = null;
+
+  const targetKey = getMatchTourGroupKey(f);
+  const roundFx = (db.fixtures || []).filter((x: any) => isMatchOfTheTourEligibleComp(x) && getMatchTourGroupKey(x) === targetKey);
+  if (nextVal === true) {
+    for (const item of roundFx) {
+      if (item.id !== f.id && item.matchOfTheTour === true) {
+        delete item.matchOfTheTour;
+      }
+    }
+    f.matchOfTheTour = true;
+  } else if (nextVal === false) {
+    f.matchOfTheTour = false;
+  } else {
+    delete f.matchOfTheTour;
+  }
+
+  _motRoundMemo = null;
+  invalidateAgg();
+  saveNow();
+  res.json({
+    ok: 1,
+    fixture: pubFx(f),
+    roundFixtures: roundFx.map((x: any) => pubFx(x, true))
+  });
+});
 app.post("/api/admin/fixture/tech-defeat", admin, (req, res) => {
   const id = String(req.body?.id || "").trim();
   const side = String(req.body?.side || "").trim();
@@ -38116,7 +38398,8 @@ function getAdsCtx(): AdServerContext {
     getSiteUrl: () => String(db.settings.siteUrl || process.env.APP_URL || "").trim().replace(/\/+$/, ""),
     getFlyeroApiKey: resolveFlyeroApiKey,
     saveFlyeroApiKey: (key: string) => saveSecretsFile({ flyeroApiKey: String(key || "").trim() }),
-    getLinkniSellCode: resolveLinkniSellCode
+    getLinkniSellCode: resolveLinkniSellCode,
+    getMatchOfTheTourInfo
   };
 }
 registerAdsAndPredictionsRoutes(app, getAdsCtx());
@@ -38278,6 +38561,7 @@ function getChannelsCtx(): ChannelsServerContext {
       if (!matchTvCtrl) throw new Error("Match TV controller not ready");
       return await matchTvCtrl.buildTelegramPreviewPackage(dateStr);
     },
+    getMatchOfTheTourInfo,
   };
 }
 channelsCtrl = createChannelsController(getChannelsCtx());
@@ -38306,6 +38590,7 @@ function getMatchTvCtx(): MatchTvShowContext {
     enrichNationalBreak,
     nowMskParts,
     ruDateStr,
+    getMatchOfTheTourInfo,
     hasLlmKeys: () => provList().length > 0,
     llmJSON: (sys, user, opts) => llmJSON(sys, user, opts),
     runWithAiCtx: (cap, fn) => aiCtx.run({ ai: true, calls: 0, cap }, fn),

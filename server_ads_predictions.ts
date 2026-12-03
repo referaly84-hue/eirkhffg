@@ -606,6 +606,7 @@ export interface AdServerContext {
   getFlyeroApiKey?: () => string;
   saveFlyeroApiKey?: (key: string) => boolean;
   getLinkniSellCode?: () => string;
+  getMatchOfTheTourInfo?: (f: any) => { isMatchOfTheTour: boolean; reason: string; manual: boolean | null };
 }
 
 export type PredictionMarketGroup = 'main' | 'goals' | 'halves' | 'stats' | 'exact';
@@ -3320,10 +3321,12 @@ export function settlePredictionsForFixture(ctx: AdServerContext, f: any): numbe
     p.statSummary = statSummaryText;
     p.settledAt = nowIso;
 
+    const motBonus = ctx.getMatchOfTheTourInfo?.(f)?.isMatchOfTheTour ? 2 : 0;
     if (outcomeState === 'won') {
-      const pts = Math.max(1, Math.round(stake * odd * 1.5)) + (exactBonus ? 5 : 0);
+      const pts = Math.max(1, Math.round(stake * odd * 1.5)) + (exactBonus ? 5 : 0) + motBonus;
       const coinsBack = roundCoins(stake * odd) + (exactBonus ? 2 : 0);
       p.pointsAwarded = pts;
+      p.motBonusAwarded = motBonus;
       p.coinsWon = coinsBack;
       p.exactHit = exactBonus || market === 'exact_score';
       const w = ensureWallet(db, p.actorKey);
@@ -3331,12 +3334,14 @@ export function settlePredictionsForFixture(ctx: AdServerContext, f: any): numbe
       w.totalEarnedCoins = roundCoins(Number(w.totalEarnedCoins || 0) + coinsBack);
     } else if (outcomeState === 'void') {
       p.pointsAwarded = 0;
+      p.motBonusAwarded = 0;
       p.coinsWon = roundCoins(stake);
       p.exactHit = false;
       const w = ensureWallet(db, p.actorKey);
       w.coins = roundCoins(Number(w.coins || 0) + stake);
     } else {
       p.pointsAwarded = 0;
+      p.motBonusAwarded = 0;
       p.coinsWon = 0;
       p.exactHit = false;
     }
@@ -6546,6 +6551,7 @@ export function registerAdsAndPredictionsRoutes(app: Express, ctx: AdServerConte
       .map((f: any) => {
         const fxLine = computeFixtureMarkets(ctx, f);
         const lockInfo = getFixtureBetLockInfo(f, now);
+        const mot = ctx.getMatchOfTheTourInfo ? ctx.getMatchOfTheTourInfo(f) : null;
         return {
           id: f.id,
           comp: f.comp,
@@ -6570,6 +6576,8 @@ export function registerAdsAndPredictionsRoutes(app: Express, ctx: AdServerConte
           expectedGoals: fxLine.expectedGoals,
           probs: fxLine.probs,
           refereeName: fxLine.refereeName,
+          isMatchOfTheTour: !!mot?.isMatchOfTheTour,
+          matchOfTheTourReason: mot?.isMatchOfTheTour ? mot.reason : null,
         };
       });
 
@@ -6582,6 +6590,7 @@ export function registerAdsAndPredictionsRoutes(app: Express, ctx: AdServerConte
         const fxObj = (db.fixtures || []).find((f: any) => f.id === p.fixtureId);
         const market = p.market || 'outcome';
         const found = findMarketOption(market, p.pick);
+        const mot = fxObj && ctx.getMatchOfTheTourInfo ? ctx.getMatchOfTheTourInfo(fxObj) : null;
         return {
           ...p,
           market,
@@ -6591,6 +6600,7 @@ export function registerAdsAndPredictionsRoutes(app: Express, ctx: AdServerConte
           awayName: fxObj ? ctx.tn(fxObj.away) : p.awayName || 'Гости',
           label: fxObj?.label || p.label || '',
           date: fxObj?.date || p.date || '',
+          isMatchOfTheTour: !!mot?.isMatchOfTheTour,
         };
       });
 

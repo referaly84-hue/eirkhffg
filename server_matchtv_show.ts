@@ -114,6 +114,8 @@ export interface MatchTvPlayedRoundMeta {
     compLabel: string;
     round: string;
     derby?: boolean;
+    isMatchOfTheTour?: boolean;
+    matchOfTheTourReason?: string;
   }>;
 }
 
@@ -230,6 +232,7 @@ export interface MatchTvShowContext {
   enrichNationalBreak: (brk: any, teamType?: "main" | "u21") => any;
   nowMskParts: () => { dateStr: string; hour: number; minute: number };
   ruDateStr: (dateStr: string) => string;
+  getMatchOfTheTourInfo?: (f: any) => { isMatchOfTheTour: boolean; reason: string; manual: boolean | null };
   hasLlmKeys: () => boolean;
   llmJSON: (sys: string, user: string, opts?: any) => Promise<any>;
   runWithAiCtx: <T>(cap: number, fn: () => Promise<T>) => Promise<T>;
@@ -1404,6 +1407,7 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
     for (const [rk, rawList] of doneGroups.entries()) {
       const sorted = [...rawList].sort(
         (a, b) =>
+          ((ctx.getMatchOfTheTourInfo?.(b)?.isMatchOfTheTour ? 1 : 0) - (ctx.getMatchOfTheTourInfo?.(a)?.isMatchOfTheTour ? 1 : 0)) ||
           (b.derby ? 1 : 0) - (a.derby ? 1 : 0) ||
           String(b.realDate || b.date || "").localeCompare(String(a.realDate || a.date || "")) ||
           String(a.realTime || a.time || "").localeCompare(String(b.realTime || b.time || ""))
@@ -1431,16 +1435,21 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
         totalInRound,
         isComplete: sorted.length >= totalInRound && totalInRound > 0,
         latestDate,
-        matchPairs: sorted.map((f) => ({
-          fixtureId: f.id,
-          homeId: f.home,
-          awayId: f.away,
-          homeName: ctx.tn(f.home),
-          awayName: ctx.tn(f.away),
-          compLabel,
-          round: roundLabel,
-          derby: !!f.derby,
-        })),
+        matchPairs: sorted.map((f) => {
+          const mot = ctx.getMatchOfTheTourInfo ? ctx.getMatchOfTheTourInfo(f) : null;
+          return {
+            fixtureId: f.id,
+            homeId: f.home,
+            awayId: f.away,
+            homeName: ctx.tn(f.home),
+            awayName: ctx.tn(f.away),
+            compLabel,
+            round: roundLabel,
+            derby: !!f.derby,
+            isMatchOfTheTour: !!mot?.isMatchOfTheTour,
+            matchOfTheTourReason: mot?.isMatchOfTheTour ? mot.reason : "",
+          };
+        }),
         rawFixtures: sorted,
       });
     }
@@ -1755,6 +1764,7 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
     const mapDone = (f: any) => {
       const m = ctx.getMatch(f.id);
       const mom = extractMatchMoments(f, m);
+      const mot = ctx.getMatchOfTheTourInfo ? ctx.getMatchOfTheTourInfo(f) : null;
       return {
         id: f.id,
         comp: f.comp,
@@ -1768,6 +1778,8 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
         ag: Number(f.ag || 0),
         date: f.realDate || f.date || yestStr,
         derby: !!f.derby,
+        isMatchOfTheTour: !!mot?.isMatchOfTheTour,
+        matchOfTheTourReason: mot?.isMatchOfTheTour ? mot.reason : "",
         ...mom,
       };
     };
@@ -1830,6 +1842,7 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
     const mapUpcoming = (f: any) => {
       const tHome = ctx.team(f.home);
       const tAway = ctx.team(f.away);
+      const mot = ctx.getMatchOfTheTourInfo ? ctx.getMatchOfTheTourInfo(f) : null;
       return {
         id: f.id,
         comp: f.comp,
@@ -1848,6 +1861,8 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
         matchDate: f.realDate || f.date || dateStr,
         matchTime: String(f.realTime || f.time || "19:00").slice(0, 5),
         derby: !!f.derby,
+        isMatchOfTheTour: !!mot?.isMatchOfTheTour,
+        matchOfTheTourReason: mot?.isMatchOfTheTour ? mot.reason : "",
         weather: f.weatherShort || f.weather || "",
       };
     };
@@ -1857,6 +1872,7 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
       .sort((a, b) =>
         String(a.realDate || a.date || "").localeCompare(String(b.realDate || b.date || "")) ||
         ((String(a.comp || "").toLowerCase() === focusedComp ? 0 : 1) - (String(b.comp || "").toLowerCase() === focusedComp ? 0 : 1)) ||
+        ((ctx.getMatchOfTheTourInfo?.(b)?.isMatchOfTheTour ? 1 : 0) - (ctx.getMatchOfTheTourInfo?.(a)?.isMatchOfTheTour ? 1 : 0)) ||
         String(a.realTime || "").localeCompare(String(b.realTime || ""))
       );
 
@@ -1864,12 +1880,14 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
     const todayExact = [...todayExactRaw]
       .sort((a, b) =>
         ((String(a.comp || "").toLowerCase() === focusedComp ? 0 : 1) - (String(b.comp || "").toLowerCase() === focusedComp ? 0 : 1)) ||
+        ((ctx.getMatchOfTheTourInfo?.(b)?.isMatchOfTheTour ? 1 : 0) - (ctx.getMatchOfTheTourInfo?.(a)?.isMatchOfTheTour ? 1 : 0)) ||
         String(a.realTime || "").localeCompare(String(b.realTime || ""))
       )
       .map(mapUpcoming);
     const upcomingSameCompFirst = [...upcomingAll].sort((a, b) =>
       ((String(a.comp || "").toLowerCase() === focusedComp ? 0 : 1) - (String(b.comp || "").toLowerCase() === focusedComp ? 0 : 1)) ||
       String(a.realDate || a.date || "").localeCompare(String(b.realDate || b.date || "")) ||
+      ((ctx.getMatchOfTheTourInfo?.(b)?.isMatchOfTheTour ? 1 : 0) - (ctx.getMatchOfTheTourInfo?.(a)?.isMatchOfTheTour ? 1 : 0)) ||
       String(a.realTime || "").localeCompare(String(b.realTime || ""))
     );
     const upcomingMatches = todayExact.length ? todayExact : upcomingSameCompFirst.slice(0, 10).map(mapUpcoming);
@@ -2085,10 +2103,13 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
       const upList = snap.todayMatches.length ? snap.todayMatches : snap.upcomingMatches;
       const upRoundTitle = snap.upcomingRoundTitle || "ближайшего тура";
       const upCount = upList.length;
+      const motUp = upList.find((m) => m.isMatchOfTheTour);
       const forecastTheme: MatchTvThemeSpec = {
         id: "moments_var",
         dedicationTitle: `${slotMeta.showBrand}: главные прогнозы на ${upRoundTitle}`,
-        dedicationSubtitle: "Предматчевый разбор пар, тактические дуэли тренеров, судейский градус и точные счёта экспертов",
+        dedicationSubtitle: motUp
+          ? `Особый фокус — матч тура «${motUp.homeName}» — «${motUp.awayName}», дуэли тренеров и счёта экспертов`
+          : "Предматчевый разбор пар, тактические дуэли тренеров, судейский градус и точные счёта экспертов",
         tagline: `АФИША ПРОГРАММЫ · ${slotMeta.showBrand.toUpperCase()}`,
         bgStart: "#071124",
         bgMid: "#0f2242",
@@ -2098,9 +2119,9 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
         badgeBg: "#0284c7",
       };
       const posterHeadline = `${slotMeta.showBrand.toUpperCase()} №${episodeNumber}: ${upRoundTitle.toUpperCase()}`;
-      const posterPreviewText = `Большой предматчевый выпуск «${slotMeta.showBrand}»: разберём ${upCount ? `${upCount} предстоящих игр` : "ключевые пары"} ${upRoundTitle}, расстановки и форму лидеров, таблицы и спорные прогнозы экспертов.`;
+      const posterPreviewText = `Большой предматчевый выпуск «${slotMeta.showBrand}»: разберём ${upCount ? `${upCount} предстоящих игр` : "ключевые пары"} ${upRoundTitle}${motUp ? `, включая главный матч тура «${motUp.homeName}» — «${motUp.awayName}»` : ""}, расстановки, таблицы и спорные прогнозы экспертов.`;
       const posterAgenda = [
-        `01. Повестка ${upRoundTitle} (${upCount || "главные"} пар в прогнозе)`,
+        motUp ? `01. ⭐ Матч тура «${motUp.homeName}» — «${motUp.awayName}» и повестка ${upRoundTitle}` : `01. Повестка ${upRoundTitle} (${upCount || "главные"} пар в прогнозе)`,
         `02. Тактические дуэли тренеров и ключевые связки игроков`,
         `03. Градус единоборств, стандарты и арбитраж с С. Лапочкиным`,
         `04. Цена очка в таблице РПЛ и Кубка России · Путь РПЛ`,
@@ -2109,6 +2130,7 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
       return { theme: forecastTheme, posterHeadline, posterPreviewText, posterAgenda };
     }
 
+    const motDone = snap.doneMatches.find((m) => m.isMatchOfTheTour) || snap.focusedRound?.matchPairs?.find((m) => m.isMatchOfTheTour);
     let chosenIdx = (hashStr(dateStr + roundTitle + slotMeta.slotType) + episodeNumber) % THEMES.length;
     if (derbyToday && episodeNumber % 2 === 1) chosenIdx = 0;
     else if (hasCup || hasSupercup || hasNational) chosenIdx = 4;
@@ -2122,7 +2144,7 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
         : hasNational
           ? `Главный акцент выпуска — ${fComp === "national_u21" ? "молодёжная сборная России U21" : "сборная России"} и форма вызванных игроков`
           : "Главный акцент выпуска — РПЛ, чемпионская гонка и расклады таблицы";
-    const posterPreviewText = `В программе подробно разберём ${matchCount === 1 ? "матч" : `все ${matchCount} матч(а)`} ${roundTitle}. ${focusScopeText}, спорные эпизоды, интервью и прогнозы экспертов — без предварительных спойлеров.`;
+    const posterPreviewText = `В программе подробно разберём ${matchCount === 1 ? "матч" : `все ${matchCount} матч(а)`} ${roundTitle}${motDone ? ` с главным фокусом на матч тура «${motDone.homeName}» — «${motDone.awayName}»` : ""}. ${focusScopeText}, спорные эпизоды, интервью и прогнозы экспертов — без предварительных спойлеров.`;
     const tableAgendaLine = hasCup
       ? `03. Расклады Кубка России · Путь РПЛ (группы, плей-офф) и бомбардиры`
       : hasSupercup
@@ -2131,7 +2153,9 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
           ? `03. Оценки игроков сборной, резерв из РПЛ и ближайшие сборы`
           : `03. Таблица и расклады РПЛ (золото, топ-3, стыки) и бомбардиры`;
     const posterAgenda = [
-      `01. Полный разбор: ${roundTitle} (${matchCount} ${matchCount === 1 ? "матч" : "матчей"})`,
+      motDone
+        ? `01. ⭐ Матч тура «${motDone.homeName}» — «${motDone.awayName}» и обзор ${roundTitle}`
+        : `01. Полный разбор: ${roundTitle} (${matchCount} ${matchCount === 1 ? "матч" : "матчей"})`,
       `02. Ключевые моменты, судейство (VAR) и интервью`,
       tableAgendaLine,
       `04. Трансферы и кандидаты в Сборную России`,
@@ -2341,6 +2365,8 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
         score: `${m.hg}:${m.ag}`,
         scorers: m.scorers.slice(0, 3),
         turningPoint: m.turningPoint,
+        isMatchOfTheTour: !!m.isMatchOfTheTour,
+        matchOfTheTourReason: m.matchOfTheTourReason || "",
       })),
       upcomingMatchesForPredictions: poolFx.map((f) => ({
         fixtureId: f.id,
@@ -2353,6 +2379,8 @@ export function createMatchTvController(ctx: MatchTvShowContext) {
         awayKeyPlayers: f.awayKeyPlayers || [],
         strength: `${f.homeStr}/${f.awayStr}`,
         derby: !!f.derby,
+        isMatchOfTheTour: !!f.isMatchOfTheTour,
+        matchOfTheTourReason: f.matchOfTheTourReason || "",
       })),
     };
 
