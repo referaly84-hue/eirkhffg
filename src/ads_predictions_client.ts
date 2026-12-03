@@ -4189,6 +4189,7 @@ export async function renderNationalProposalsSection(
   const { api, e, toast, S } = B();
   const activeTeamType = teamTypeParam === 'u21' || cur?.teamType === 'u21' ? 'u21' : 'main';
   const isU21 = activeTeamType === 'u21';
+  const seniorFinalSet = new Set<string>(isU21 && Array.isArray(cur?.seniorFinalIds) ? cur.seniorFinalIds : []);
   const isClub = S.me?.role === 'club';
   let clubRoster: any[] = [];
   if (isClub) {
@@ -4198,7 +4199,7 @@ export async function renderNationalProposalsSection(
       const posOrd: Record<string, number> = { ВР: 0, ЛЗ: 1, ЛФЗ: 2, ЦЗ: 3, ПЗ: 4, ПФЗ: 5, ОП: 6, ЛП: 7, ЦП: 8, ПП: 9, АП: 10, ЛВ: 11, ЦФ: 12, СТ: 13, ПВ: 14 };
       const ruCollator = new Intl.Collator('ru');
       clubRoster = (c.roster || c.squad || [])
-        .filter((p: any) => !p.playedForOtherNationalTeam && (!p.nation || String(p.nation).toLowerCase().includes('росс')) && (!isU21 || p.age == null || Number(p.age) <= 21))
+        .filter((p: any) => !p.playedForOtherNationalTeam && (!p.nation || String(p.nation).toLowerCase().includes('росс')) && (!isU21 || ((p.age == null || Number(p.age) <= 21) && !seniorFinalSet.has(p.id))))
         .sort((a: any, b: any) => (posOrd[a.pos] ?? 99) - (posOrd[b.pos] ?? 99) || (a.age ?? 99) - (b.age ?? 99) || ruCollator.compare(String(a.name || ''), String(b.name || '')));
     } catch {
       if (!document.body.contains(container)) return;
@@ -4301,16 +4302,20 @@ export async function renderNationalProposalsSection(
             ${playerProps.map((pr: any) => {
               const pRat = Number(pr.avgRating || pr.rating || 0);
               const statBadge = pRat > 0 ? ` · ★${pRat.toFixed(1)}` : '';
+              const blockedSenior = isU21 && (pr.inSeniorFinal || seniorFinalSet.has(pr.pid));
+              const voteBtnDisabled = ntBtnDisabled || blockedSenior;
               return `
               <tr>
                 <td class="l">
                   <b>${e(pr.playerName)}</b> <span class="small muted">(${e(pr.pos)}, ${e(pr.teamName)})</span>
                   <div class="small muted">
-                    ${pr.inFinal
-                      ? '<span style="color:#15803d;font-weight:700">В основном составе сборной</span>'
-                      : pr.inExtended
-                        ? '<span style="color:#0284c7;font-weight:600">В расширенном списке</span>'
-                        : 'Кандидат'}
+                    ${blockedSenior
+                      ? '<span style="color:#b91c1c;font-weight:700">Вызван в основную сборную — недоступен для U21</span>'
+                      : pr.inFinal
+                        ? '<span style="color:#15803d;font-weight:700">В основном составе сборной</span>'
+                        : pr.inExtended
+                          ? '<span style="color:#0284c7;font-weight:600">В расширенном списке</span>'
+                          : 'Кандидат'}
                     ${pr.note ? ' · ' + e(pr.note) : ''}
                   </div>
                 </td>
@@ -4318,12 +4323,14 @@ export async function renderNationalProposalsSection(
                 <td><b>${pr.votes}</b></td>
                 <td>
                   <div class="row" style="gap:4px;justify-content:flex-end;flex-wrap:nowrap">
-                    <button class="btn alt sm" data-nt-vote-pl="${e(pr.pid)}" ${ntBtnDisabled ? 'disabled' : ''} style="min-height:38px;font-variant-numeric:tabular-nums;${ntBtnDisabled ? 'opacity:0.6' : ''}">
-                      ${ntMaxed
-                        ? 'Лимит'
-                        : ntInCd
-                          ? `<span data-nt-cd="${ntCdTarget}" data-nt-cd-fmt="short">⏳ ${fmtShortCooldown(ntCdTarget - nowNt)}</span>`
-                          : '+1 (реклама)'}
+                    <button class="btn alt sm" data-nt-vote-pl="${e(pr.pid)}" ${voteBtnDisabled ? 'disabled' : ''} style="min-height:38px;font-variant-numeric:tabular-nums;${voteBtnDisabled ? 'opacity:0.6' : ''}" ${blockedSenior ? 'title="Игрок вызван в основную сборную — в U21 брать нельзя"' : ''}>
+                      ${blockedSenior
+                        ? 'В основе'
+                        : ntMaxed
+                          ? 'Лимит'
+                          : ntInCd
+                            ? `<span data-nt-cd="${ntCdTarget}" data-nt-cd-fmt="short">⏳ ${fmtShortCooldown(ntCdTarget - nowNt)}</span>`
+                            : '+1 (реклама)'}
                     </button>
                     ${isAdmin ? `<button type="button" class="btn alt sm" data-nt-del-pl="${e(pr.pid)}" data-nt-del-name="${e(pr.playerName || '')}" style="min-height:38px;color:#b91c1c;border-color:#fca5a5" title="Удалить предложенного игрока">✕</button>` : ''}
                   </div>

@@ -6994,6 +6994,11 @@ export function registerAdsAndPredictionsRoutes(app: Express, ctx: AdServerConte
       if (pAge === null || pAge > 21) {
         return failPostAd(`В молодёжную сборную России U21 можно предложить только игрока до 21 года включительно (сейчас ${pAge ?? '?'} л.).`);
       }
+      const senior = ctx.ensureNationalTeam('main');
+      const seniorFinalSet = new Set(Array.isArray(senior?.current?.final) ? senior.current.final : []);
+      if (seniorFinalSet.has(pid)) {
+        return failPostAd(`Игрок ${p.name} вызван в основную сборную России — в молодёжную U21 его брать нельзя.`);
+      }
     }
 
     const { playerProposals } = getNationalProposals(nt.current);
@@ -7049,6 +7054,13 @@ export function registerAdsAndPredictionsRoutes(app: Express, ctx: AdServerConte
     const { playerProposals } = getNationalProposals(nt.current);
     const prop = playerProposals.find((x) => x.pid === pid);
     if (!prop) return failPostAd('Кандидат не найден среди предложенных');
+    if (teamType === 'u21') {
+      const senior = ctx.ensureNationalTeam('main');
+      const seniorFinalSet = new Set(Array.isArray(senior?.current?.final) ? senior.current.final : []);
+      if (seniorFinalSet.has(pid)) {
+        return failPostAd('Этот игрок вызван в основную сборную России — в молодёжную U21 его брать нельзя.');
+      }
+    }
     prop.voters ||= [];
     if (prop.voters.includes(actor.actorKey)) {
       return failPostAd('Вы уже отдали свой голос за этого кандидата в текущем сборе.');

@@ -8,12 +8,12 @@ declare global {
   }
 }
 
-type ChannelId = "matchtv" | "rpl" | "fnl" | "cup" | "national" | "personal_bot";
+type ChannelId = "matchtv" | "rpl" | "fnl" | "cup" | "national" | "national_u21" | "personal_bot";
 type PreviewKind = "schedule" | "nightly_show" | "team_round" | "team_month" | "standings" | "national_extended" | "national_final";
 
 interface ChannelsUiState {
   selectedChannel: ChannelId;
-  comp: "rpl" | "fnl" | "cup" | "national";
+  comp: "rpl" | "fnl" | "cup" | "national" | "national_u21";
   kind: PreviewKind;
   fixtureId: string;
   round: string;
@@ -51,8 +51,8 @@ const RULE_LABELS: Array<{ key: string; title: string; desc: string; forChannels
   { key: "teamOfRound", title: "Сборная тура", desc: "Тактическое поле 4-3-3 + MVP и тренер сразу после тура", forChannels: ["matchtv", "rpl", "fnl", "cup", "personal_bot"] },
   { key: "teamOfMonth", title: "Сборная месяца", desc: "Итоги календарного месяца автоматически", forChannels: ["matchtv", "rpl", "fnl", "cup", "personal_bot"] },
   { key: "standingsAfterTour", title: "Турнирная таблица после тура", desc: "Обновлённая таблица сразу по окончании тура", forChannels: ["matchtv", "rpl", "fnl", "cup", "personal_bot"] },
-  { key: "nationalExtended", title: "Расширенный состав сборной", desc: "Карточка + список вызова сразу при публикации", forChannels: ["matchtv", "national", "personal_bot"] },
-  { key: "nationalFinal", title: "Итоговый вызов (кого вызвали)", desc: "Финальная заявка сборной сразу при публикации", forChannels: ["matchtv", "national", "personal_bot"] },
+  { key: "nationalExtended", title: "Расширенный состав сборной", desc: "Карточка + список вызова сразу при публикации", forChannels: ["matchtv", "national", "national_u21", "personal_bot"] },
+  { key: "nationalFinal", title: "Итоговый вызов (кого вызвали)", desc: "Финальная заявка сборной сразу при публикации", forChannels: ["matchtv", "national", "national_u21", "personal_bot"] },
   { key: "liveMatchEvents", title: "Лайв-события матчей", desc: "Старт, голы, карточки, перерыв, итог и интервью (только ТВ)", forChannels: ["matchtv"] },
   { key: "transfersAndNews", title: "Трансферы, жеребьёвки и новости", desc: "Сделки клубов, вызовы и студийные эфиры", forChannels: ["matchtv", "rpl", "fnl", "cup"] },
 ];
@@ -63,8 +63,8 @@ const KIND_LABELS: Array<{ id: PreviewKind; label: string; comps?: string[] }> =
   { id: "team_round", label: "Сборная тура", comps: ["rpl", "fnl", "cup"] },
   { id: "team_month", label: "Сборная месяца", comps: ["rpl", "fnl", "cup"] },
   { id: "standings", label: "Турнирная таблица", comps: ["rpl", "fnl", "cup"] },
-  { id: "national_extended", label: "Расширенный состав", comps: ["national"] },
-  { id: "national_final", label: "Кого вызвали (итоговый)", comps: ["national"] },
+  { id: "national_extended", label: "Расширенный состав", comps: ["national", "national_u21"] },
+  { id: "national_final", label: "Кого вызвали (итоговый)", comps: ["national", "national_u21"] },
 ];
 
 function escHtml(v: any): string {
@@ -148,10 +148,10 @@ function ensureChannelsStyles() {
 
     .chn-cards-grid{
       display:grid;
-      grid-template-columns:repeat(6,minmax(0,1fr));
+      grid-template-columns:repeat(7,minmax(0,1fr));
       gap:10px;
     }
-    @media(max-width:1180px){.chn-cards-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+    @media(max-width:1320px){.chn-cards-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
     @media(max-width:640px){.chn-cards-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
     .chn-card{
@@ -280,11 +280,12 @@ function ensureChannelsStyles() {
 
     .chn-midnight-grid{
       display:grid;
-      grid-template-columns:repeat(4,minmax(0,1fr));
+      grid-template-columns:repeat(5,minmax(0,1fr));
       gap:10px;
     }
-    @media(max-width:960px){.chn-midnight-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-    @media(max-width:520px){.chn-midnight-grid{grid-template-columns:minmax(0,1fr)}}
+    @media(max-width:1120px){.chn-midnight-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+    @media(max-width:680px){.chn-midnight-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:480px){.chn-midnight-grid{grid-template-columns:minmax(0,1fr)}}
     .chn-mid-card{
       border:1px solid var(--line);
       border-radius:12px;
@@ -323,12 +324,14 @@ async function renderAdminChannelsTab(ab: HTMLElement, _ov: any, onRefreshAdmin:
 
   const channels: any[] = data.channels || [];
   const botStats = data.personalBotStats || { totalUsers: 0, clubUsers: 0, activeUsers: 0 };
+  const totalBroadcastChannels = Math.max(1, channels.filter((c) => c.id !== "personal_bot").length);
   const activeChannelCount = channels.filter((c) => c.id !== "personal_bot" && c.enabled && c.effectiveChatId && c.hasToken).length;
   const selCfg = channels.find((c) => c.id === CH_STATE.selectedChannel) || channels[0];
   const compOpts = data.availableOptions || {};
 
   const syncCompSelections = () => {
-    if (CH_STATE.comp === "national") {
+    if (CH_STATE.comp === "national" || CH_STATE.comp === "national_u21") {
+      CH_STATE.teamType = CH_STATE.comp === "national_u21" ? "u21" : "main";
       if (!["schedule", "national_extended", "national_final"].includes(CH_STATE.kind)) {
         CH_STATE.kind = "national_final";
       }
@@ -360,7 +363,8 @@ async function renderAdminChannelsTab(ab: HTMLElement, _ov: any, onRefreshAdmin:
     const isPersonalBot = selCfg?.id === "personal_bot";
     const visibleRules = RULE_LABELS.filter((r) => !r.forChannels || r.forChannels.includes(selCfg?.id));
 
-    const curCompOpts = CH_STATE.comp === "national" ? (compOpts.national?.[CH_STATE.teamType] || {}) : (compOpts[CH_STATE.comp] || {});
+    const isNtComp = CH_STATE.comp === "national" || CH_STATE.comp === "national_u21";
+    const curCompOpts = isNtComp ? (compOpts.national?.[CH_STATE.teamType] || {}) : (compOpts[CH_STATE.comp] || {});
     const allowedKinds = KIND_LABELS.filter((k) => !k.comps || k.comps.includes(CH_STATE.comp));
 
     let contextualControlsHtml = "";
@@ -371,7 +375,7 @@ async function renderAdminChannelsTab(ab: HTMLElement, _ov: any, onRefreshAdmin:
             <label class="chn-label">Дата игрового дня (МСК)</label>
             <input id="chn_date_inp" type="date" value="${escHtml(CH_STATE.date)}">
           </div>
-          ${CH_STATE.comp !== "national" ? `
+          ${!isNtComp ? `
             <div>
               <label class="chn-label">Или выбрать тур (если на дату матчей нет)</label>
               <select id="chn_round_sel">
@@ -430,7 +434,7 @@ async function renderAdminChannelsTab(ab: HTMLElement, _ov: any, onRefreshAdmin:
             <div class="chn-eyebrow">ВЕЩАТЕЛЬНАЯ СТУДИЯ TELEGRAM · РПЛ / ФНЛ / КУБОК / СБОРНАЯ</div>
             <h2 class="chn-hero-title">Управление каналами и автопубликациями</h2>
             <div class="chn-hero-sub">
-              <b>ТВ</b> публикует весь эфир, включая <b>лайв-трансляции матчей</b>. Профильные каналы <b>РПЛ</b>, <b>ФНЛ</b>, <b>Кубка России</b> и <b>Сборной России</b> получают всё остальное по своему турниру (расписание в <b>00:01 МСК</b>, таблицы, сборные туров и месяца, составы, трансферы и новости — без трансляций матчей).
+              <b>ТВ</b> публикует весь эфир, включая <b>лайв-трансляции матчей</b>. Профильные каналы <b>РПЛ</b>, <b>ФНЛ</b>, <b>Кубка России</b>, <b>Сборной России</b> и <b>России U21</b> получают всё остальное по своему турниру (расписание в <b>00:01 МСК</b>, таблицы, сборные туров и месяца, составы, трансферы и новости — без трансляций матчей).
             </div>
           </div>
           <div class="chn-hero-right">
@@ -440,7 +444,7 @@ async function renderAdminChannelsTab(ab: HTMLElement, _ov: any, onRefreshAdmin:
             </div>
             <div class="chn-metric">
               <div class="chn-metric-lbl">Каналы в эфире</div>
-              <div class="chn-metric-val">${activeChannelCount} / 5</div>
+              <div class="chn-metric-val">${activeChannelCount} / ${totalBroadcastChannels}</div>
             </div>
             <div class="chn-metric">
               <div class="chn-metric-lbl">Личный бот</div>
@@ -557,6 +561,7 @@ async function renderAdminChannelsTab(ab: HTMLElement, _ov: any, onRefreshAdmin:
                   ["fnl", "ФНЛ"],
                   ["cup", "Кубок России"],
                   ["national", "Сборная России"],
+                  ["national_u21", "Россия U21"],
                 ].map(([cid, cname]) => `<button type="button" class="chn-comp-btn ${CH_STATE.comp === cid ? "on" : ""}" data-chn-comp="${cid}">${cname}</button>`).join("")}
               </div>
             </div>
@@ -573,7 +578,7 @@ async function renderAdminChannelsTab(ab: HTMLElement, _ov: any, onRefreshAdmin:
             <div class="chn-tg-mockup">
               <div class="chn-tg-topbar">
                 <div class="chn-tg-chan">
-                  <div class="chn-tg-ava" style="background:${escHtml(channels.find((c) => c.id === CH_STATE.comp || (CH_STATE.comp === "national" && c.id === "national"))?.accent || "#dc2626")}">ТВ</div>
+                  <div class="chn-tg-ava" style="background:${escHtml(channels.find((c) => c.id === CH_STATE.comp)?.accent || "#dc2626")}">ТВ</div>
                   <div>
                     <div style="font:700 13px Unbounded,sans-serif;color:#fff">${escHtml(CH_STATE.previewData?.title || "Предпросмотр поста")}</div>
                     <div style="font-size:11.5px;color:#94a3b8">${activeRoutedNames.length ? `Авто-эфир: ${escHtml(activeRoutedNames.join(" · "))}` : "Настройте каналы для авто-эфира"}</div>
@@ -849,7 +854,12 @@ async function renderAdminChannelsTab(ab: HTMLElement, _ov: any, onRefreshAdmin:
     if (fxSel) fxSel.onchange = () => { CH_STATE.fixtureId = fxSel.value; loadPreview(); };
 
     const ntSel = ab.querySelector<HTMLSelectElement>("#chn_nt_type");
-    if (ntSel) ntSel.onchange = () => { CH_STATE.teamType = ntSel.value === "u21" ? "u21" : "main"; syncCompSelections(); loadPreview(); };
+    if (ntSel) ntSel.onchange = () => {
+      CH_STATE.teamType = ntSel.value === "u21" ? "u21" : "main";
+      CH_STATE.comp = CH_STATE.teamType === "u21" ? "national_u21" : "national";
+      syncCompSelections();
+      loadPreview();
+    };
 
     const roundSel = ab.querySelector<HTMLSelectElement>("#chn_round_sel");
     if (roundSel) roundSel.onchange = () => { CH_STATE.round = roundSel.value; loadPreview(); };

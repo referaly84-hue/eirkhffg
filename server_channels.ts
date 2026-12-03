@@ -123,7 +123,7 @@ async function renderSvgToPngBuffer(svg: string, targetWidth = 2400): Promise<Bu
   }
 }
 
-export type ChannelId = "matchtv" | "rpl" | "fnl" | "cup" | "national" | "personal_bot";
+export type ChannelId = "matchtv" | "rpl" | "fnl" | "cup" | "national" | "national_u21" | "personal_bot";
 
 export type ChannelRuleKey =
   | "schedule0001"
@@ -238,10 +238,11 @@ export const CHANNEL_ORDER: ChannelId[] = [
   "fnl",
   "cup",
   "national",
+  "national_u21",
   "personal_bot",
 ];
 
-const DAILY_COMPS = ["rpl", "fnl", "cup", "national"] as const;
+const DAILY_COMPS = ["rpl", "fnl", "cup", "national", "national_u21"] as const;
 const AWARD_COMPS = ["rpl", "fnl", "cup"] as const;
 
 const DEFAULT_CHANNEL_SPECS: Record<ChannelId, Omit<ChannelConfig, "chatId">> = {
@@ -315,9 +316,23 @@ const DEFAULT_CHANNEL_SPECS: Record<ChannelId, Omit<ChannelConfig, "chatId">> = 
   national: {
     id: "national",
     name: "Сборная России",
-    subtitle: "Основная и молодёжная U21 · расписание и списки вызова (без матчей)",
+    subtitle: "Основная сборная России · расписание и списки вызова (без матчей)",
     badgeText: "СБОРНАЯ РОССИИ",
     accent: "#1d4ed8",
+    enabled: true,
+    rules: {
+      schedule0001: true,
+      nationalExtended: true,
+      nationalFinal: true,
+      liveMatchEvents: false,
+    },
+  },
+  national_u21: {
+    id: "national_u21",
+    name: "Россия U21",
+    subtitle: "Молодёжная сборная U21 · расписание и списки вызова (без матчей)",
+    badgeText: "РОССИЯ U21",
+    accent: "#4f46e5",
     enabled: true,
     rules: {
       schedule0001: true,
@@ -350,6 +365,7 @@ const COMP_META: Record<string, { title: string; short: string; primary: string;
   fnl: { title: "ЛУЧШАЯ ЛИГА МИРА · ФНЛ", short: "ФНЛ", primary: "#1d4ed8", secondary: "#38bdf8", channelId: "fnl" },
   cup: { title: "FONBET КУБОК РОССИИ", short: "Кубок России", primary: "#b45309", secondary: "#ef4444", channelId: "cup" },
   national: { title: "СБОРНАЯ РОССИИ", short: "Сборная России", primary: "#1e3a8a", secondary: "#dc2626", channelId: "national" },
+  national_u21: { title: "СБОРНАЯ РОССИИ U21", short: "Россия U21", primary: "#4338ca", secondary: "#38bdf8", channelId: "national_u21" },
   supercup: { title: "OLIMPBET СУПЕРКУБОК РОССИИ", short: "Суперкубок", primary: "#7c3aed", secondary: "#f59e0b", channelId: null },
   playoff: { title: "СТЫКОВЫЕ МАТЧИ РПЛ / ФНЛ", short: "Стыки", primary: "#0f766e", secondary: "#f59e0b", channelId: null },
   playoff_rpl_fnl: { title: "СТЫКОВЫЕ МАТЧИ РПЛ / ФНЛ", short: "Стыки", primary: "#0f766e", secondary: "#f59e0b", channelId: null },
@@ -589,7 +605,8 @@ export function createChannelsController(ctx: ChannelsServerContext) {
     if (c === "rpl") return "rpl";
     if (c === "fnl") return "fnl";
     if (c === "cup" || c === "cup_rpl" || c === "cup_regions") return "cup";
-    if (c === "national" || c === "national_u21") return "national";
+    if (c === "national") return "national";
+    if (c === "national_u21") return "national_u21";
     return null;
   }
 
@@ -602,8 +619,17 @@ export function createChannelsController(ctx: ChannelsServerContext) {
     return false;
   }
 
+  function isNationalU21Fixture(f: any): boolean {
+    if (!f) return false;
+    const c = String(f.comp || "").toLowerCase();
+    if (c === "national_u21") return true;
+    if (f.ntTeamType === "u21" || f.nationalType === "u21") return true;
+    if (f.home === "tm_nt_u21" || f.away === "tm_nt_u21") return true;
+    return false;
+  }
+
   function normalizeFixtureCompKey(f: any): string {
-    if (isNationalFixture(f)) return "national";
+    if (isNationalFixture(f)) return isNationalU21Fixture(f) ? "national_u21" : "national";
     const c = String(f?.comp || "").toLowerCase();
     if (c === "cup_rpl" || c === "cup_regions") return "cup";
     return c || "rpl";
@@ -616,9 +642,11 @@ export function createChannelsController(ctx: ChannelsServerContext) {
     const out: any[] = [];
     const seenPairKeys = new Set<string>();
 
-    if (comp === "national") {
+    if (comp === "national" || comp === "national_u21") {
+      const targetTt: "main" | "u21" = comp === "national_u21" ? "u21" : "main";
       // 1. Матчи из db.nationalTeam / db.nationalTeamU21
-      for (const tt of ["main", "u21"] as const) {
+      {
+        const tt = targetTt;
         const nt = ctx.ensureNationalTeam(tt);
         const enriched = ctx.enrichNationalBreak(nt.current, tt);
         for (const m of enriched.matches || []) {
@@ -635,7 +663,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
           seenPairKeys.add(pairKey);
           out.push({
             id: m.fixtureId || `nt_${tt}_${m.id}`,
-            comp: "national",
+            comp,
             teamType: tt,
             homeId: isHome ? (tt === "u21" ? "tm_nt_u21" : "tm_nt_main") : (oppTeam?.id || oppName),
             awayId: isHome ? (oppTeam?.id || oppName) : (tt === "u21" ? "tm_nt_u21" : "tm_nt_main"),
@@ -643,12 +671,12 @@ export function createChannelsController(ctx: ChannelsServerContext) {
             awayName: isHome ? oppName : ruName,
             homeLogo: isHome ? ruLogo : oppLogo,
             awayLogo: isHome ? oppLogo : ruLogo,
-            homeColors: isHome ? { primary: "#1d4ed8", secondary: "#dc2626" } : ctx.getTeamColors(oppName),
-            awayColors: isHome ? ctx.getTeamColors(oppName) : { primary: "#1d4ed8", secondary: "#dc2626" },
+            homeColors: isHome ? { primary: tt === "u21" ? "#4338ca" : "#1d4ed8", secondary: "#dc2626" } : ctx.getTeamColors(oppName),
+            awayColors: isHome ? ctx.getTeamColors(oppName) : { primary: tt === "u21" ? "#4338ca" : "#1d4ed8", secondary: "#dc2626" },
             realDate: rDate,
             realTime: time,
             roundLabel: tt === "u21" ? "Сборная U21 · Товарищеский матч" : "Сборная России · Товарищеский матч",
-            stadium: m.stadium || (isHome ? "ВТБ Арена / Газпром Арена" : "Выездной стадион"),
+            stadium: m.stadium || (isHome ? (tt === "u21" ? "«Арена Химки» (г. Химки)" : "ВТБ Арена / Газпром Арена") : "Выездной стадион"),
             city: m.city || (isHome ? "Москва" : ""),
             status: m.status || "scheduled",
             hg: m.hg,
@@ -659,7 +687,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
       // 2. Матчи из db.fixtures (с участием сборной)
       for (const f of db.fixtures || []) {
         if (!f || f.status === "cancelled") continue;
-        if (!isNationalFixture(f)) continue;
+        if (normalizeFixtureCompKey(f) !== comp) continue;
         const rDate = String(f.realDate || f.date || "").slice(0, 10);
         if (rDate !== dateStr) continue;
         const hName = ctx.tn(f.home);
@@ -672,7 +700,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
         const aTeam = ctx.team(f.away);
         out.push({
           id: f.id,
-          comp: "national",
+          comp,
           homeId: f.home,
           awayId: f.away,
           homeName: hName,
@@ -683,7 +711,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
           awayColors: ctx.getTeamColors(aName),
           realDate: rDate,
           realTime: time,
-          roundLabel: ctx.roundLabel(f) || "Матч сборной России",
+          roundLabel: ctx.roundLabel(f) || (comp === "national_u21" ? "Матч сборной России U21" : "Матч сборной России"),
           stadium: hTeam?.stadium || aTeam?.stadium || "",
           city: hTeam?.city || aTeam?.city || "",
           status: f.status,
@@ -1520,19 +1548,19 @@ export function createChannelsController(ctx: ChannelsServerContext) {
     comp: string;
   }> {
     const db = ctx.getDb();
-    const comp = ["rpl", "fnl", "cup", "national"].includes(params.comp) ? params.comp : "rpl";
+    const comp = ["rpl", "fnl", "cup", "national", "national_u21"].includes(params.comp) ? params.comp : "rpl";
     const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(params.date || "")) ? String(params.date) : ctx.nowMskParts().dateStr;
 
     if (params.kind === "schedule") {
       let items = collectDailyItemsForComp(comp, dateStr);
       let title = `РАСПИСАНИЕ ДНЯ · ${ctx.ruDateStr(dateStr)}`;
       let sub = COMP_META[comp]?.short || comp;
-      if (!items.length && params.round && comp !== "national") {
+      if (!items.length && params.round && comp !== "national" && comp !== "national_u21") {
         items = ctx.seasonFx()
           .filter((f) => normalizeFixtureCompKey(f) === comp && ctx.roundLabel(f) === params.round)
           .map(fixtureToPosterData);
         title = `РАСПИСАНИЕ · ${params.round}`;
-      } else if (!items.length && comp !== "national") {
+      } else if (!items.length && comp !== "national" && comp !== "national_u21") {
         // Для превью покажем ближайший тур, если сегодня матчей нет
         const upcoming = ctx.seasonFx()
           .filter((f) => normalizeFixtureCompKey(f) === comp && f.status !== "done")
@@ -1549,7 +1577,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
     }
 
     if (params.kind === "standings") {
-      const targetComp = comp === "national" ? "rpl" : comp;
+      const targetComp = (comp === "national" || comp === "national_u21") ? "rpl" : comp;
       const title = targetComp === "cup" ? "ТАБЛИЦЫ ПУТИ РПЛ · КУБОК РОССИИ" : `ТУРНИРНАЯ ТАБЛИЦА · ${COMP_META[targetComp]?.short || targetComp}`;
       const sub = `Сезон ${ctx.S()}`;
       const { buffer, svg } = await renderStandingsPosterPng(targetComp, title, sub);
@@ -1558,7 +1586,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
     }
 
     if (params.kind === "team_round") {
-      const targetComp = comp === "national" ? "rpl" : comp;
+      const targetComp = (comp === "national" || comp === "national_u21") ? "rpl" : comp;
       const compDone = ctx.seasonFx()
         .filter((f) => f.comp === targetComp && f.status === "done")
         .sort((a, b) => (Number(a.round) || 0) - (Number(b.round) || 0) || String(a.date || "").localeCompare(String(b.date || "")));
@@ -1579,7 +1607,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
     }
 
     if (params.kind === "team_month") {
-      const targetComp = comp === "national" ? "rpl" : comp;
+      const targetComp = (comp === "national" || comp === "national_u21") ? "rpl" : comp;
       const compDone = ctx.seasonFx().filter((f) => f.comp === targetComp && f.status === "done");
       const months = [...new Set(compDone.map((f) => String(f.date || "").slice(0, 7)).filter(Boolean))].sort();
       const selMonth = params.month && months.includes(params.month) ? params.month : (months[months.length - 1] || ctx.nowMskParts().dateStr.slice(0, 7));
@@ -1613,7 +1641,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
     }
 
     // national_extended | national_final
-    const teamType: "main" | "u21" = params.teamType === "u21" ? "u21" : "main";
+    const teamType: "main" | "u21" = (params.teamType === "u21" || (params.teamType !== "main" && comp === "national_u21")) ? "u21" : "main";
     const nt = ctx.ensureNationalTeam(teamType);
     const enriched = ctx.enrichNationalBreak(nt.current, teamType);
     const mode = params.kind === "national_final" ? "final" : "extended";
@@ -1629,7 +1657,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
       photoBuffer: buffer,
       svg,
       ruleKey: mode === "final" ? "nationalFinal" : "nationalExtended",
-      comp: "national",
+      comp: teamType === "u21" ? "national_u21" : "national",
     };
   }
 
@@ -2034,6 +2062,10 @@ export function createChannelsController(ctx: ChannelsServerContext) {
     const results: any[] = [];
     let botSent = 0;
 
+    const ntComp = teamType === "u21" ? "national_u21" : "national";
+    const ntChan: ChannelId = teamType === "u21" ? "national_u21" : "national";
+    const ntChanLabel = teamType === "u21" ? "Россия U21" : "Сборная России";
+
     for (const st of stages) {
       const list = st === "final" ? enriched.finalPlayers : enriched.extendedPlayers;
       if (!Array.isArray(list) || !list.length) {
@@ -2046,16 +2078,16 @@ export function createChannelsController(ctx: ChannelsServerContext) {
       }
       const pkg = await buildPackage({
         kind: st === "final" ? "national_final" : "national_extended",
-        comp: "national",
+        comp: ntComp,
         teamType,
       });
 
       const targetIds = new Set<ChannelId>();
       if (!opts?.onlyPersonalBot) {
-        const routed = resolveAutoChannels("national", st === "final" ? "nationalFinal" : "nationalExtended");
+        const routed = resolveAutoChannels(ntComp, st === "final" ? "nationalFinal" : "nationalExtended");
         for (const cid of routed) targetIds.add(cid);
-        // Гарантируем отправку в Сборную России и ТВ при ручной публикации со страницы сборной, если канал настроен
-        for (const must of ["national", "matchtv"] as ChannelId[]) {
+        // Гарантируем отправку в профильный канал сборной (Основная / Россия U21) и ТВ при ручной публикации со страницы сборной, если канал настроен
+        for (const must of [ntChan, "matchtv"] as ChannelId[]) {
           const creds = resolveChannelCredentials(must);
           if (creds.token && creds.chatId && getChannelSpecs()[must]?.enabled) targetIds.add(must);
         }
@@ -2067,7 +2099,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
       if (!targetIds.size) {
         return {
           ok: false,
-          error: "Не настроены каналы «Сборная России» или «ТВ» во вкладке «Каналы».",
+          error: `Не настроены каналы «${ntChanLabel}» или «ТВ» во вкладке «Каналы».`,
           results,
           botSent,
         };
@@ -2075,7 +2107,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
 
       for (const cid of targetIds) {
         const res = await deliverNowToChannel(cid, {
-          comp: "national",
+          comp: ntComp,
           kind: st === "final" ? "national_final" : "national_extended",
           text: pkg.text,
           photoBuffer: pkg.photoBuffer,

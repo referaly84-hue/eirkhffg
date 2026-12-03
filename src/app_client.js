@@ -21524,9 +21524,10 @@ async function pgNational(app, subTeam) {
   const activeList = activeStage === 'final' ? (cur.finalPlayers || []) : (cur.extendedPlayers || []);
   const activeIds = new Set(activeList.map(x => x.id));
   const finalIds = new Set((cur.finalPlayers || []).map(x => x.id));
-  const addSourcePlayers = activeStage === 'final'
+  const seniorFinalIds = new Set(isU21 && Array.isArray(cur.seniorFinalIds) ? cur.seniorFinalIds : []);
+  const addSourcePlayers = (activeStage === 'final'
     ? sortNationalList([...(cur.extendedPlayers || [])], 'pos', 'asc')
-    : allPlayers;
+    : allPlayers).filter(p => !(isU21 && seniorFinalIds.has(p.id)));
   const normNtSearch = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').trim();
   const filterAddPlayers = (q) => {
     const tokens = normNtSearch(q).split(/\s+/).filter(Boolean);
@@ -21678,7 +21679,7 @@ async function pgNational(app, subTeam) {
         <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:10px 12px;background:rgba(2,132,199,0.08);border:1px solid rgba(2,132,199,0.28);border-radius:8px">
           <span class="small" style="font-weight:700;color:#0369a1">📢 Публикация состава в Telegram:</span>
           <select id="nt_pub_target" style="width:auto;min-width:210px;padding:6px 10px;font-size:13px">
-            <option value="channel"${NT_PUB_TARGET === 'channel' ? ' selected' : ''}>В каналы (Сборная + ТВ)</option>
+            <option value="channel"${NT_PUB_TARGET === 'channel' ? ' selected' : ''}>В каналы (${isU21 ? 'Россия U21' : 'Сборная'} + ТВ)</option>
             <option value="channel_and_bot"${NT_PUB_TARGET === 'channel_and_bot' ? ' selected' : ''}>В каналы и всем в бот</option>
             <option value="bot_all"${NT_PUB_TARGET === 'bot_all' ? ' selected' : ''}>Всем пользователям в бот</option>
           </select>

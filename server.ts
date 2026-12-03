@@ -11175,13 +11175,14 @@ function ensurePresetForeignNationalTeams() {
 function ensureRussiaNationalSquadForSim(ntType: "main" | "u21") {
   const nt = ensureNationalTeam(ntType);
   if (ntActiveIds(ntType).length >= 15) return false;
-  const existingExt = Array.isArray(nt.current.extended) ? nt.current.extended.filter((id: string) => !!player(id)) : [];
+  let existingExt = Array.isArray(nt.current.extended) ? nt.current.extended.filter((id: string) => !!player(id)) : [];
   let pool2 = (db.players || []).filter((p) => isRussianNationalEligible(p, ntType) && !p.foreignNational);
   if (ntType === "u21") {
-    const senior = ensureNationalTeam("main");
-    const seniorSet = new Set(senior.current?.final || []);
-    const withoutSenior = pool2.filter((p) => !seniorSet.has(p.id));
-    if (withoutSenior.length >= 23) pool2 = withoutSenior;
+    const seniorSet = getSeniorNationalCalledIds();
+    if (seniorSet.size) {
+      pool2 = pool2.filter((p) => !seniorSet.has(p.id));
+      existingExt = existingExt.filter((id: string) => !seniorSet.has(id));
+    }
   }
   const selectBest = (candidatesPool: any[], limit: number) => {
     const scored = candidatesPool
@@ -11221,6 +11222,7 @@ function ensureRussiaNationalSquadForSim(ntType: "main" | "u21") {
     const finalChosen = selectBest(extPool.length >= 15 ? extPool : existingExt.map(player).filter(Boolean), 25);
     if (!finalChosen.length) return false;
     nt.current.final = finalChosen;
+    if (ntType === "main") removeSeniorCalledFromU21();
     return true;
   }
   const extChosen = selectBest(pool2, 40);
@@ -11228,6 +11230,7 @@ function ensureRussiaNationalSquadForSim(ntType: "main" | "u21") {
   nt.current.extended = extChosen.slice();
   const extSet = new Set(extChosen);
   nt.current.final = selectBest(pool2.filter((p) => extSet.has(p.id)), 25);
+  if (ntType === "main") removeSeniorCalledFromU21();
   return true;
 }
 function findLinkedNationalMatchByFixture(f: any): { tt: "main" | "u21"; nt: any; m: any } | null {
@@ -31493,7 +31496,8 @@ app.get("/api/admin/players", admin, (req, res) => {
   }
   const eligible = String(req.query.eligible || "").trim().toLowerCase();
   if (eligible === "u21") {
-    l = l.filter((p) => isRussianNationalEligible(p, "u21"));
+    const seniorSet = getSeniorNationalCalledIds();
+    l = l.filter((p) => isRussianNationalEligible(p, "u21") && !seniorSet.has(p.id));
   } else if (eligible === "main" || eligible === "rus") {
     l = l.filter((p) => isRussianNationalEligible(p, "main"));
   }
@@ -35510,7 +35514,7 @@ app.post("/api/club/friendly/national/request", needClub, (req, res) => {
     const subFmtLine = sr.isCustom ? `\n🔄 Замены: <b>${esc(sr.label)}</b>` : "";
     const tbLine = tb.isCustom ? `\n⚖️ При ничьей: <b>${esc(tb.label)}</b>` : "";
     const varLine = `\n📺 VAR: <b>${esc(vr.shortLabel)}</b>`;
-    tgComp("national", `🇷🇺 <b>Заявка на матч со сборной</b>\n«${esc(A.name)}» — «${esc(B.name)}»\n🎮 Игровое: <b>${esc(gameDate)} ${esc(gameTime)}</b>\n⏰ Настоящее: <b>${esc(realDate)} ${esc(realTime)} МСК</b>\n📺 Оплачено просмотрами рекламы: ${NT_FRIENDLY_REQUIRED_ADS}${fmtLine}${subFmtLine}${tbLine}${varLine}\n<i>${esc(conditions)}</i>`, { ruleKey: "transfersAndNews", kind: "nt_friendly" });
+    tgComp(type === "u21" ? "national_u21" : "national", `🇷🇺 <b>Заявка на матч со сборной</b>\n«${esc(A.name)}» — «${esc(B.name)}»\n🎮 Игровое: <b>${esc(gameDate)} ${esc(gameTime)}</b>\n⏰ Настоящее: <b>${esc(realDate)} ${esc(realTime)} МСК</b>\n📺 Оплачено просмотрами рекламы: ${NT_FRIENDLY_REQUIRED_ADS}${fmtLine}${subFmtLine}${tbLine}${varLine}\n<i>${esc(conditions)}</i>`, { ruleKey: "transfersAndNews", kind: "nt_friendly" });
   } catch {
   }
   res.json({ ok: 1, request: pubFriendly(r), message: `Заявка отправлена администратору. При отказе или отклонении на счёт клуба вернутся ${NT_FRIENDLY_REFUND_ADS} просмотров.`, ads: getNtFriendlyAdSummary(db, A.id) });
@@ -35950,6 +35954,34 @@ function isRussianNationalEligible(p: any, teamType: "main" | "u21" = "main") {
   }
   return true;
 }
+function getSeniorNationalCalledIds(): Set<string> {
+  if (!db) return new Set();
+  const senior = db.nationalTeam;
+  return new Set(Array.isArray(senior?.current?.final) ? senior.current.final : []);
+}
+function isCalledToSeniorNational(pid: string): boolean {
+  return !!pid && getSeniorNationalCalledIds().has(pid);
+}
+function removeSeniorCalledFromU21(): number {
+  const seniorSet = getSeniorNationalCalledIds();
+  if (!seniorSet.size) return 0;
+  const u21 = ensureNationalTeam("u21");
+  let removed = 0;
+  if (Array.isArray(u21.current?.extended)) {
+    const nextExt = u21.current.extended.filter((id: string) => !seniorSet.has(id));
+    removed += u21.current.extended.length - nextExt.length;
+    u21.current.extended = nextExt;
+  }
+  if (Array.isArray(u21.current?.final)) {
+    const nextFin = u21.current.final.filter((id: string) => !seniorSet.has(id));
+    removed += u21.current.final.length - nextFin.length;
+    u21.current.final = nextFin;
+  }
+  if (u21.current?.finalReasons && typeof u21.current.finalReasons === "object") {
+    for (const id of seniorSet) delete u21.current.finalReasons[id];
+  }
+  return removed;
+}
 function ensureNationalTeam(teamType: "main" | "u21" = "main") {
   const tt = normalizeNationalTeamType(teamType);
   if (tt === "u21") {
@@ -36035,6 +36067,7 @@ function enrichNationalBreak(brk, teamType: "main" | "u21" = "main") {
   const { playerProposals, opponentProposals } = getNationalProposals(brk);
   const calledExt = new Set(brk.extended || []);
   const calledFin = new Set(brk.final || []);
+  const seniorFinalSet = tt === "u21" ? getSeniorNationalCalledIds() : new Set<string>();
   const enrichedPlayerProposals = playerProposals.map((pr) => {
     const p = player(pr.pid);
     const st = p ? getPlayerNationalStats(p) : null;
@@ -36055,7 +36088,8 @@ function enrichNationalBreak(brk, teamType: "main" | "u21" = "main") {
       rating: st ? st.avgRating : 0,
       inExtended: calledExt.has(pr.pid),
       inFinal: calledFin.has(pr.pid),
-      inActiveSquad: calledFin.has(pr.pid)
+      inActiveSquad: calledFin.has(pr.pid),
+      inSeniorFinal: seniorFinalSet.has(pr.pid)
     };
   }).sort((a, b) => b.votes - a.votes || (b.avgRating || 0) - (a.avgRating || 0) || (b.matches || 0) - (a.matches || 0) || (NATIONAL_POS_ORDER[a.pos] ?? 99) - (NATIONAL_POS_ORDER[b.pos] ?? 99));
   const enrichedOpponentProposals = [...opponentProposals].sort((a, b) => b.votes - a.votes);
@@ -36063,6 +36097,7 @@ function enrichNationalBreak(brk, teamType: "main" | "u21" = "main") {
     ...brk,
     teamType: tt,
     teamLogo: ntSelfLogo,
+    seniorFinalIds: tt === "u21" ? Array.from(seniorFinalSet) : [],
     matches,
     extendedPlayers: enrichIds(brk.extended),
     finalPlayers: enrichIds(brk.final),
@@ -36094,11 +36129,9 @@ app.post("/api/admin/national/generate", admin, async (req, res) => {
   if (req.body.title) nt.current.title = String(req.body.title).trim();
   let pool2 = db.players.filter((p) => isRussianNationalEligible(p, teamType));
   if (teamType === "u21") {
-    const senior = ensureNationalTeam("main");
-    if (Array.isArray(senior.current?.final) && senior.current.final.length) {
-      const seniorSet = new Set(senior.current.final);
-      const withoutSenior = pool2.filter((p) => !seniorSet.has(p.id));
-      if (withoutSenior.length >= count) pool2 = withoutSenior;
+    const seniorSet = getSeniorNationalCalledIds();
+    if (seniorSet.size) {
+      pool2 = pool2.filter((p) => !seniorSet.has(p.id));
     }
   }
   if (stage === "final") {
@@ -36236,6 +36269,9 @@ app.post("/api/admin/national/generate", admin, async (req, res) => {
   if (stage === "final") {
     nt.current.finalReasons = {};
   }
+  if (teamType === "main") {
+    removeSeniorCalledFromU21();
+  }
   save();
   res.json({ ok: 1, team: teamType, current: enrichNationalBreak(nt.current, teamType) });
 });
@@ -36255,6 +36291,9 @@ app.post("/api/admin/national/squad", admin, (req, res) => {
       }
       return fail(res, `Игрок ${p.name} не имеет права выступать за сборную России.`);
     }
+    if (teamType === "u21" && isCalledToSeniorNational(pid)) {
+      return fail(res, `Игрок ${p.name} вызван в основную сборную России — в сборную U21 его брать нельзя.`);
+    }
     if (st === "final") {
       const extList = Array.isArray(nt.current.extended) ? nt.current.extended : [];
       if (!extList.includes(pid)) {
@@ -36262,6 +36301,9 @@ app.post("/api/admin/national/squad", admin, (req, res) => {
       }
     }
     if (!nt.current[st].includes(pid)) nt.current[st].push(pid);
+    if (teamType === "main" && st === "final") {
+      removeSeniorCalledFromU21();
+    }
   } else if (action === "remove" && pid) {
     nt.current[st] = nt.current[st].filter((id) => id !== pid);
     if (st === "extended" && Array.isArray(nt.current.final)) {
@@ -37461,7 +37503,8 @@ if (!db.settings.clearStale429ErrorsV1) {
   const age2 = syncPlayerAges();
   const ntSync = syncNationalTeamFixtures();
   const frSync = ensureApprovedFriendlyFixtures();
-  if (exp || age2 || ntSync || frSync) save();
+  const u21Sync = removeSeniorCalledFromU21() > 0;
+  if (exp || age2 || ntSync || frSync || u21Sync) save();
 }
 setInterval(() => {
   try {
